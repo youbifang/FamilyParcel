@@ -39,6 +39,32 @@ See the [Features guide](docs/FEATURES.md) for the full list.
 
 ## Quick start
 
+### Option A: Prebuilt image (easiest, recommended)
+
+A **single image** is published on GHCR with the API + collector bundled together, for amd64 and arm64. No cloning, no manual token setup:
+
+```bash
+docker run -d --name familyparcel \
+  -p 8793:8793 \
+  -v familyparcel-data:/app/data \
+  ghcr.io/727944507/familyparcel:latest
+```
+
+Or with Compose:
+
+```bash
+curl -O https://raw.githubusercontent.com/727944507/FamilyParcel/main/docker-compose.image.yml
+docker compose -f docker-compose.image.yml up -d
+```
+
+Open `http://<YOUR_IP>:8793/` (admin at `/admin/`). Tokens are randomly generated and paired on first boot. Default login `admin / admin` — **change the password immediately**. All data lives in the `familyparcel-data` volume and survives container recreation.
+
+> To change the external port, edit the left side of `-p` (e.g. `-p 8888:8793`); the container always listens on 8793 internally.
+
+### Option B: From source (for customization)
+
+For tweaking scrapers, using an external database, or running the two containers separately.
+
 ### Requirements
 
 - Docker and Docker Compose
@@ -74,8 +100,11 @@ For directory permissions, database switching and FAQ, see the [Deployment guide
 
 ```
 FamilyParcel/
-├── docker-compose.yml          # Two services: API + collector (host network)
-├── init.sh                     # One-time init (tokens / directories)
+├── Dockerfile                  # Single image (API + collector, amd64/arm64)
+├── docker/                     # Image startup scripts (entrypoint / supervisor)
+├── docker-compose.image.yml    # Single-image deploy (docker pull and run, recommended)
+├── docker-compose.yml          # Source deploy: two services (API + collector, host network)
+├── init.sh                     # Source-deploy init (tokens / directories)
 ├── config.example.json         # Collector config template
 ├── config.hub.example.json     # API config template
 ├── backend/                    # FastAPI backend (serves both UIs on one port)

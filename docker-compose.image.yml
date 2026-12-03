@@ -1,0 +1,20 @@
+# FamilyParcel 单镜像部署（推荐给普通用户）
+#
+# 用法：
+#   docker compose -f docker-compose.image.yml up -d
+#
+# 一个容器同时跑 API + 采集器，数据全部持久化到 ./data 目录。
+# 对外端口默认 8793，改端口只需修改下面的 "8793:8793" 左边那个数。
+# 首次启动自动生成 token，无需手工配置。
+
+services:
+  familyparcel:
+    image: ghcr.io/727944507/familyparcel:latest
+    container_name: familyparcel
+    restart: unless-stopped
+    ports:
+      - "8793:8793"
+    volumes:
+      - ./data:/app/data
+    environment:
+      - TZ=Asia/Shanghai

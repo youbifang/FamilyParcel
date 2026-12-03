@@ -39,6 +39,33 @@
 
 ## 快速开始
 
+### 方式 A：预制镜像（最省事，推荐）
+
+已发布**单镜像**到 GHCR，API + 采集器打包在一起，amd64 / arm64 双架构，无需克隆仓库、无需配置 token：
+
+```bash
+docker run -d --name familyparcel \
+  -p 8793:8793 \
+  -v familyparcel-data:/app/data \
+  ghcr.io/727944507/familyparcel:latest
+```
+
+或用 Compose：
+
+```bash
+# 下载单文件后直接启动
+curl -O https://raw.githubusercontent.com/727944507/FamilyParcel/main/docker-compose.image.yml
+docker compose -f docker-compose.image.yml up -d
+```
+
+打开 `http://<你的IP>:8793/`，后台在 `/admin/`。首次启动自动随机生成并配对所有 token，默认账号 `admin / admin`（**请立即改密**）。所有数据存在 `familyparcel-data` 卷里，容器重建不丢。
+
+> 换对外端口只需改 `-p` 左边的数字（如 `-p 8888:8793`），容器内固定 8793。
+
+### 方式 B：源码部署（可改代码 / 自定义）
+
+适合要改抓取规则、接外部数据库、或想分开跑两个容器的场景。
+
 ### 环境要求
 
 - Docker 与 Docker Compose
@@ -74,8 +101,11 @@ docker compose up -d
 
 ```
 FamilyParcel/
-├── docker-compose.yml          # 两个服务：API + 采集器（host 网络）
-├── init.sh                     # 一键初始化（生成 token / 创建目录）
+├── Dockerfile                  # 单镜像（API + 采集器一体， amd64/arm64）
+├── docker/                     # 单镜像启动脚本（entrypoint / supervisor）
+├── docker-compose.image.yml    # 单镜像部署（docker pull 即用，推荐）
+├── docker-compose.yml          # 源码部署：两个服务（API + 采集器，host 网络）
+├── init.sh                     # 源码部署一键初始化（生成 token / 创建目录）
 ├── config.example.json         # 采集器配置模板
 ├── config.hub.example.json     # API 配置模板
 ├── backend/                    # FastAPI 后端（单端口托管前后台静态资源）

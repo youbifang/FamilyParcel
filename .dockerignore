@@ -1,0 +1,27 @@
+# Git / 文档
+.git
+.gitignore
+docs
+*.md
+
+# 运行时数据（绝不打进镜像）
+data
+state
+dump
+config.json
+config.hub.json
+*.sqlite
+*.db
+
+# 构建缓存
+__pycache__
+*.py[cod]
+*.egg-info
+.pytest_cache
+node_modules
+
+# 测试
+backend/tests
+
+# 另一个 compose 方案
+docker-compose.yml
