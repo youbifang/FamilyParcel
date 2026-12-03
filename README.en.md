@@ -1,0 +1,137 @@
+# FamilyParcel · Family Pickup-Code Aggregator
+
+> Aggregate pickup codes from Taobao, Pinduoduo and JD into one place. See what's waiting, whose it is, and where it's stored at a glance.
+> Single-port deployment: frontend, admin panel and API served together. Built-in permissions, group isolation, notifications and assisted verification.
+
+[中文](README.md) · [Deployment Guide](docs/DEPLOY.md) · [Features](docs/FEATURES.md) · [Credits](docs/CREDITS.md)
+
+---
+
+## What it is
+
+In many households, pickup codes are scattered across everyone's phones — one parent uses Taobao, another JD, the kids use Pinduoduo — so picking up a parcel means hunting for "where did that code go". FamilyParcel solves this:
+
+- **Automatic collection**: headless browsers log into store accounts on your server and periodically fetch waiting parcels and pickup codes;
+- **Unified board**: one shared board showing pickup code, item, platform, storage location (e.g. Cainiao station, locker, guard desk) and status;
+- **Group isolation**: split data by family group so nothing leaks between groups, or stay ungrouped with a private space;
+- **Proactive notifications**: new arrivals, long-pending pickups and family notes pushed through each person's own configured channels;
+- **QR + assisted verification**: when a slider / SMS / voice challenge appears, watch the collector's browser live in the frontend and complete it yourself.
+
+Current version: **4.7.2**. Designed for a home NAS, soft router, or any always-on Linux host.
+
+---
+
+## Features at a glance
+
+| Area | Capabilities |
+| --- | --- |
+| Pickup board | Multi-platform aggregation, search, pagination, freshness flags, storage-location detection, status flow (in transit / out for delivery / arrived / picked) |
+| Store integration | Taobao / Pinduoduo / JD; QR login, cookie import, assisted verification; members self-manage their own bindings |
+| Access control | Admin / Leader / Member roles; controlled registration, invite codes, login throttling, CAPTCHA and optional slider |
+| Groups & privacy | Multiple groups per user; group & personal invites; private pickup codes; keep data on leaving, full account deletion |
+| Notes & notify | Group notes with per-user read state, search and bulk hide; six channels (Bark / Email / Telegram / WeCom / DingTalk / Webhook) with per-channel tests |
+| Personalization | Avatars (configurable storage path), personal settings, notification preferences, server port editable in admin |
+| Operations | SQLAlchemy multi-DB (SQLite / PostgreSQL / MySQL / MariaDB / SQL Server / Oracle), health checks, permission self-check, DB migration tool |
+
+See the [Features guide](docs/FEATURES.md) for the full list.
+
+---
+
+## Quick start
+
+### Requirements
+
+- Docker and Docker Compose
+- An always-on Linux host (Synology / fnOS / QNAP NAS all work)
+- At least 2 GB free memory (the collector browser is memory-hungry)
+
+### Three steps
+
+```bash
+git clone <YOUR_REPO_URL>.git
+cd FamilyParcel
+
+# 1. Initialize: generate random tokens, prepare config and directories
+sh init.sh
+
+# 2. Start
+docker compose up -d
+
+# 3. Open
+#    Frontend http://<YOUR_IP>:8793/
+#    Admin    http://<YOUR_IP>:8793/admin/
+```
+
+Log into the admin panel with `admin / admin` on first boot, **then change the default password immediately**.
+
+> The collector image (Playwright) downloads Chromium on first start — allow a few minutes. Logs are under `dump/`.
+
+For directory permissions, database switching and FAQ, see the [Deployment guide](docs/DEPLOY.md).
+
+---
+
+## Project layout
+
+```
+FamilyParcel/
+├── docker-compose.yml          # Two services: API + collector (host network)
+├── init.sh                     # One-time init (tokens / directories)
+├── config.example.json         # Collector config template
+├── config.hub.example.json     # API config template
+├── backend/                    # FastAPI backend (serves both UIs on one port)
+│   ├── app/                    #   HTTP layer, core logic, auth, notify, DB layer
+│   ├── tests/                  #   Unit tests (70+)
+│   ├── run.sh                  #   Container entrypoint
+│   └── requirements.txt
+├── frontend/                   # React frontend (with built dist/)
+├── admin-frontend/             # React admin (with built dist/)
+├── hub/                        # Collector (Playwright scraping + parsers)
+│   ├── run_scrapers.py         #   Scheduler + assisted-view API
+│   ├── scrapers.py             #   Per-platform scrapers
+│   ├── parsers/                #   Pickup-code / location parsers
+│   └── alerting.py             #   Push notifications
+└── docs/                       # Deployment, features, credits
+```
+
+The modules are fully separated and talk over HTTP; login state is kept in the HttpOnly cookie `fp_sid`.
+
+---
+
+## Development
+
+```bash
+# Backend tests
+cd backend && python -m unittest discover -s tests -q
+
+# Frontend
+cd frontend && npm install && npm run dev
+cd frontend && npm run build
+
+# Admin (assets are served under /admin/)
+cd admin-frontend && npm install && npm run dev
+cd admin-frontend && npm run build
+```
+
+The UIs use same-origin API paths by default; set `VITE_API_BASE` when developing against a separate backend.
+
+---
+
+## Security notes
+
+- Config tokens are randomly generated at deploy time by `init.sh`; the repo only ships placeholder templates;
+- Login supports image CAPTCHA and an optional slider, with login-failure throttling;
+- QR links are tokenized and path-traversal safe, and the assisted view only shows your own account's browser;
+- Notification channels are hardened against SSRF and email header injection;
+- The collector port is for internal container use only — don't expose it to the internet.
+
+This project is intended for private, home use. Store pages change over time; parsing rules are centralized in `hub/parsers/` and can be tuned from real page dumps. Please respect each platform's terms of service and avoid commercial or high-frequency scraping.
+
+---
+
+## Credits
+
+Major open-source components and their sources are listed in [Credits](docs/CREDITS.md). Core business logic (permissions, groups, dedup, state machine, notifications, parsers) is original to this project.
+
+## License
+
+[MIT](LICENSE)

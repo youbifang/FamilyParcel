@@ -1,0 +1,21 @@
+{
+  "dry_run": true,
+  "require_token": true,
+  "token": "REPLACE_WITH_A_RANDOM_TOKEN",
+  "owners": {},
+  "qq_bridge": {
+    "url": "",
+    "token": "",
+    "target": "me"
+  },
+  "summary_at": "17:00",
+  "max_pickup_age_hours": 72,
+  "quiet_hours": {
+    "start": "22:30",
+    "end": "08:00"
+  },
+  "scrapers": {
+    "url": "http://127.0.0.1:8791",
+    "qr_token": "REPLACE_WITH_ANOTHER_RANDOM_TOKEN"
+  }
+}

@@ -1,0 +1,17 @@
+{
+  "accounts": [],
+  "platforms": ["pdd", "taobao", "jd"],
+  "interval_min": 15,
+  "dry_run": false,
+  "hub": {
+    "url": "http://127.0.0.1:8793",
+    "token": "REPLACE_WITH_A_RANDOM_TOKEN"
+  },
+  "qr": {
+    "port": 8791,
+    "token": "REPLACE_WITH_ANOTHER_RANDOM_TOKEN",
+    "base": ""
+  },
+  "login_wait_sec": 300,
+  "wait_on_login": false
+}

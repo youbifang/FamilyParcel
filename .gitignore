@@ -1,0 +1,37 @@
+# ---- 真实配置（仓库只提供 *.example.json 模板） ----
+config.json
+config.hub.json
+
+# ---- 运行时数据 / 登录态 / 日志（含隐私，绝不入库）----
+data/
+state/
+dump/
+*.sqlite
+*.sqlite3
+*.db
+server.port
+backend/avatars/
+
+# ---- 依赖与缓存 ----
+node_modules/
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.mypy_cache/
+*.tsbuildinfo
+.pylib/
+.venv/
+venv/
+.pw-browsers/
+
+# ---- 构建中间产物（dist 保留，方便开箱即用）----
+*.log
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
+
+# ---- 系统 ----
+*.swp
+*~

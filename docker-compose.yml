@@ -1,0 +1,65 @@
+name: familyparcel
+
+# FamilyParcel —— 单端口部署：FastAPI 同时托管前台 / 后台静态资源
+#   前台  http://<你的NAS>:8793/
+#   后台  http://<你的NAS>:8793/admin/
+#   采集器 8791（仅容器内部访问，无需对外开放）
+#
+# 部署前请先执行：
+#   cp config.example.json config.json
+#   cp config.hub.example.json config.hub.json
+# 然后把两个文件里的 token 换成你自己生成的随机串（见 README）。
+#
+# 全部使用 host 网络，适合家庭内网使用。端口 8793 可在后台「概览 → 服务端口」修改。
+
+services:
+  parcel-api:
+    image: python:3.11-slim
+    container_name: familyparcel-hub
+    restart: unless-stopped
+    command: ["sh", "/app/run.sh"]
+    environment:
+      - TZ=Asia/Shanghai
+      - PYTHONUNBUFFERED=1
+      - HUB_PORT=8793
+      - FP_PORT_AUTO_RESTART=1
+      - FP_PORT_FILE=/app/data/server.port
+      - HUB_CONFIG=/app/config.hub.json
+      - HUB_DB=/app/data/hub.sqlite
+      # 切换数据库时取消注释并填写连接串（FP_DATABASE_URL 优先于 HUB_DB）：
+      # - FP_DATABASE_URL=postgresql://fp:password@<数据库主机>:5432/familyparcel
+      # - FP_DATABASE_URL=mysql://fp:password@<数据库主机>:3306/familyparcel
+      # - FP_DATABASE_URL=mssql://fp:password@<数据库主机>:1433/familyparcel
+      # - FP_DATABASE_URL=oracle://fp:password@<数据库主机>:1521/familyparcel
+      - HUB_LOG=/app/dump/hub.log
+      - HUB_DEFER=/app/dump/deferred.json
+      - FP_FRONTEND_DIST=/app/frontend
+      - FP_ADMIN_DIST=/app/admin
+      # CORS 白名单：单端口同源访问无需额外配置；如用独立前端开发服务器，
+      # 在这里按实际地址追加，例如 http://192.168.1.10:5173
+      - FP_CORS_ORIGINS=http://localhost:5173,http://localhost:5174
+    volumes:
+      - ./backend:/app
+      - ./frontend/dist:/app/frontend:ro
+      - ./admin-frontend/dist:/app/admin:ro
+      - ./config.hub.json:/app/config.hub.json
+      - ./data:/app/data
+      - ./state:/app/state
+      - ./dump:/app/dump
+    network_mode: host
+
+  parcel-scrapers:
+    image: mcr.microsoft.com/playwright/python:v1.56.0-noble
+    container_name: familyparcel-scrapers
+    restart: unless-stopped
+    command: sh /app/run_wrapper.sh
+    environment:
+      - TZ=Asia/Shanghai
+      - PLAYWRIGHT_BROWSERS_PATH=/app/.pw-browsers
+      - PYTHONUNBUFFERED=1
+    volumes:
+      - ./hub:/app
+      - ./config.json:/app/config.json
+      - ./state:/app/state
+      - ./dump:/app/dump
+    network_mode: host
