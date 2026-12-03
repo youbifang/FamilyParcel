@@ -39,27 +39,70 @@ See the [Features guide](docs/FEATURES.md) for the full list.
 
 ## Quick start
 
-### Option A: Prebuilt image (easiest, recommended)
+Two ways to deploy: **just want it running? Use Option A (single image, recommended)**. **Need to change scrapers or an external database? Use Option B (from source)**. Full details: [Deployment Guide](docs/DEPLOY.md).
 
-A **single image** is published on GHCR with the API + collector bundled together, for amd64 and arm64. No cloning, no manual token setup:
+### Option A: GHCR single image (easiest, recommended)
+
+The image `ghcr.io/727944507/familyparcel:latest` bundles the API + collector in one container for amd64 / arm64, with Chromium included. Tokens are generated and paired on first boot — **no cloning and no manual secret setup**.
+
+**A1. Plain Docker command**
 
 ```bash
+# Optional: pull first (docker run also pulls automatically)
+docker pull ghcr.io/727944507/familyparcel:latest
+
 docker run -d --name familyparcel \
+  --restart unless-stopped \
+  -e TZ=Asia/Shanghai \
   -p 8793:8793 \
   -v familyparcel-data:/app/data \
   ghcr.io/727944507/familyparcel:latest
 ```
 
-Or with Compose:
+- `-p 8793:8793`: host port : container port (container always uses 8793). Change the left side, e.g. `-p 8888:8793`;
+- `-v familyparcel-data:/app/data`: named volume for the database, config, login states, QR codes, logs and avatars — data survives container removal;
+- `--restart unless-stopped`: start on boot and restart on failure; `TZ` affects the collection schedule and log timestamps.
+
+**A2. Docker Compose (recommended for long-running installs)**
+
+Create `docker-compose.yml`:
+
+```yaml
+services:
+  familyparcel:
+    image: ghcr.io/727944507/familyparcel:latest
+    container_name: familyparcel
+    restart: unless-stopped
+    ports:
+      - "8793:8793"          # change the left side for another host port
+    volumes:
+      - ./data:/app/data     # all persistent data
+    environment:
+      - TZ=Asia/Shanghai
+```
+
+Or download the matching file from the repo:
 
 ```bash
 curl -O https://raw.githubusercontent.com/727944507/FamilyParcel/main/docker-compose.image.yml
 docker compose -f docker-compose.image.yml up -d
 ```
 
-Open `http://<YOUR_IP>:8793/` (admin at `/admin/`). Tokens are randomly generated and paired on first boot. Default login `admin / admin` — **change the password immediately**. All data lives in the `familyparcel-data` volume and survives container recreation.
+```bash
+docker compose ps                            # status
+docker compose logs -f                       # logs
+docker compose pull && docker compose up -d  # upgrade the image
+docker compose down                          # stop/remove container, keep ./data
+```
 
-> To change the external port, edit the left side of `-p` (e.g. `-p 8888:8793`); the container always listens on 8793 internally.
+**First access and default login**
+
+- Frontend `http://<YOUR_IP>:8793/`, admin panel `http://<YOUR_IP>:8793/admin/`;
+- Default user `admin`, default password `admin`. **The first frontend login forces a password change (at least 6 characters); use the new password for the admin panel**;
+- Add family members in the admin panel with roles (Admin / Leader / Member). Each member binds Taobao / Pinduoduo / JD under frontend "Platform Accounts" — QR login, cookie import or assisted verification; configure and test notification channels under "Personal Settings → Notifications";
+- Health check: `curl http://<YOUR_IP>:8793/health` should return `{"version":"4.7.2", ...}`. Binding triggers an immediate scrape, then collection runs every 15 minutes.
+
+> Bridge networking is enough for the single image; collector port 8791 is internal-only — never expose it publicly. For backup, upgrade/rollback and FAQ see the [Deployment Guide](docs/DEPLOY.md).
 
 ### Option B: From source (for customization)
 
@@ -147,7 +190,7 @@ The UIs use same-origin API paths by default; set `VITE_API_BASE` when developin
 
 ## Security notes
 
-- Config tokens are randomly generated at deploy time by `init.sh`; the repo only ships placeholder templates;
+- Config tokens are randomly generated at deploy time (`init.sh` for source deploys, the image entrypoint for the single image); the repo only ships placeholder templates;
 - Login supports image CAPTCHA and an optional slider, with login-failure throttling;
 - QR links are tokenized and path-traversal safe, and the assisted view only shows your own account's browser;
 - Notification channels are hardened against SSRF and email header injection;

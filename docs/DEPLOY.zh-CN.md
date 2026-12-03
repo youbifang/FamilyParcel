@@ -8,22 +8,52 @@
 | 主机 | 常开的 Linux（群晖 / 飞牛 / 威联通 / 普通服务器均可） |
 | 内存 | ≥ 2GB 可用（采集器 Chromium 较吃内存） |
 | 磁盘 | ≥ 2GB（Playwright 浏览器 + 运行时数据） |
-| 端口 | 8793（API/页面）、8791（采集器内部）需未被占用 |
+| 端口 | 8793（API/页面）需未被占用；8791 仅「源码部署」需要 |
 
-> 采集器使用 **host 网络**，8791 端口会直接监听在主机上。只在家庭内网使用，切勿把 8791 映射到公网。
+> 第 2 节的**单镜像**用 bridge 网络，8791 只在容器内通信，不占用宿主机端口。第 3 节起的**源码部署**才使用 host 网络，8791 会监听在主机上；只在家庭内网使用，切勿把 8791 映射到公网。
 
-## 2. 预制镜像部署（推荐，单镜像）
+## 2. 单镜像部署（推荐：docker pull 即用）
 
-GitHub Container Registry 上发布了 **单镜像**：API + 采集器两个进程打包在一个容器里，自动配对 token，amd64 / arm64 双架构。适合只想直接用、不改代码的用户。
+GHCR 发布的是**单镜像** `ghcr.io/727944507/familyparcel:latest`：用 supervisor 在一个容器里同时跑 API（8793）和采集器（8791，仅容器内通信），支持 `linux/amd64` 与 `linux/arm64`（飞牛、群晖等 ARM 机型可直接用）。Chromium 已内置；首次启动自动生成并配对全部 token，**不用执行 `init.sh`，也不用手写密钥**。
+
+镜像包页面：<https://github.com/users/727944507/packages/container/package/familyparcel>
+
+### 2.1 普通命令部署（docker run）
 
 ```bash
+# 可先拉取；本地没有镜像时 docker run 也会自动拉取
+docker pull ghcr.io/727944507/familyparcel:latest
+
 docker run -d --name familyparcel \
+  --restart unless-stopped \
+  -e TZ=Asia/Shanghai \
   -p 8793:8793 \
   -v familyparcel-data:/app/data \
   ghcr.io/727944507/familyparcel:latest
 ```
 
-等价于下面的 Compose（保存为 `docker-compose.yml` 后 `docker compose up -d`）：
+参数说明：
+
+| 参数 | 含义 |
+| --- | --- |
+| `-p 8793:8793` | 宿主机端口 : 容器端口。容器内固定 8793，改外部端口只改左边，如 `-p 8888:8793` |
+| `-v familyparcel-data:/app/data` | 命名卷，保存数据库、配置、登录态、二维码、日志、头像；删容器不删卷，数据仍在 |
+| `--restart unless-stopped` | 开机自启、异常退出自动拉起 |
+| `-e TZ=Asia/Shanghai` | 时区，影响采集计划与日志时间 |
+
+想用宿主机目录代替命名卷，把 `-v familyparcel-data:/app/data` 换成 `-v /vol1/1000/familyparcel-data:/app/data`（目录需可读写）。
+
+查看状态与日志：
+
+```bash
+docker ps --filter name=familyparcel
+docker logs -f familyparcel
+curl http://127.0.0.1:8793/health    # {"version":"4.7.2", ...}
+```
+
+### 2.2 Docker Compose 部署（推荐长期运行）
+
+新建 `docker-compose.yml`（仓库里提供了同款 `docker-compose.image.yml`）：
 
 ```yaml
 services:
@@ -32,22 +62,87 @@ services:
     container_name: familyparcel
     restart: unless-stopped
     ports:
-      - "8793:8793"
+      - "8793:8793"          # 左侧是外部端口，可改成 8888
     volumes:
-      - ./data:/app/data
+      - ./data:/app/data     # 数据与配置全部落在这里
     environment:
       - TZ=Asia/Shanghai
 ```
 
-要点：
+一行下载现成文件并启动：
 
-- **数据持久化**：数据库、配置、采集登录态、二维码、日志、头像全部在 `/app/data`，挂一个卷即可，容器重建不丢；
-- **token 免配置**：entrypoint 首次启动随机生成并配对 hub token 与二维码 token，写入卷内配置；已有配置不会被覆盖；
-- **端口**：容器内固定 8793（采集器 8791 仅内部通信，不对外暴露）。改对外端口改 `-p` 左边数字，如 `-p 8888:8793`；
-- **网络**：用 bridge 网络即可，不需要 host 网络；8791 不会占用宿主机端口；
-- **进程自愈**：镜像内用 supervisor 管理 API 与采集器，任一崩溃会自动拉起。用 `docker logs familyparcel` 查看日志。
+```bash
+curl -O https://raw.githubusercontent.com/727944507/FamilyParcel/main/docker-compose.image.yml
+docker compose -f docker-compose.image.yml up -d
+```
 
-打开 `http://<你的IP>:8793/`，后台 `/admin/`，默认 `admin / admin`（**立即改密**）。采集器首次启动会下载 Chromium（镜像已内置，通常无需等待），绑定账号后约 15 分钟采集一轮。
+若使用自己新建的 `docker-compose.yml`：
+
+```bash
+docker compose up -d                         # 创建并启动
+docker compose ps                            # 查看状态
+docker compose logs -f                       # 查看日志
+docker compose pull && docker compose up -d  # 拉取新镜像并重建
+docker compose down                          # 停止并移除容器，./data 数据保留
+```
+
+> 单镜像用 **bridge 网络即可**，不需要 host 网络；8791 不会占用宿主机端口。下面「源码部署」的两个容器才需要 host 网络与 8791 可用。
+
+### 2.3 首次登录与默认账号
+
+1. 打开 `http://<你的IP>:8793/`（同一局域网的手机/电脑均可），后台入口是 `http://<你的IP>:8793/admin/`。
+2. **默认账号：`admin`；默认密码：`admin`。** 首次登录前台会强制弹出「首次登录，请先修改默认密码」，填原密码 `admin` 与新密码（至少 6 位）提交；改完后后台也用新密码登录。给家人使用前务必先改掉默认密码。
+3. 后台「成员管理」添加家人账号或邀请码，分配角色（管理员 / 组长 / 成员）与家庭组；新注册用户默认无组，可使用自己的私有空间。
+4. 成员在前台「平台账号」绑定淘宝 / 拼多多 / 京东：扫码登录；遇到滑块 / 短信 / 验证用「人工协助验证」实时看采集器画面自己操作；扫码持续失败可用「Cookie 导入」。
+5. 「个人设置 → 通知」配置 Bark / 邮箱 / Telegram / 企业微信 / 钉钉 / Webhook，并用每个渠道的「测试」按钮确认能收到。
+6. 绑定后立刻抓一轮，之后每 15 分钟自动采集；结果在看板查看。
+
+### 2.4 数据、备份与升级
+
+单镜像所有可变数据都在 `/app/data`（对应命名卷 `familyparcel-data` 或 compose 的 `./data`）：
+
+| 路径 | 内容 |
+| --- | --- |
+| `config.hub.json` | API 配置（含通信 token、二维码 token，首次自动生成） |
+| `config.json` | 采集器配置（token 自动配对，平台与采集间隔） |
+| `hub.sqlite` | 用户、分组、取件码、留言等核心数据（SQLite 默认） |
+| `state/` | 各平台登录态与二维码 |
+| `dump/` | 运行日志、页面原文（排障用） |
+| `avatars/` | 用户头像 |
+
+备份（先停容器再打包，避免写一半）：
+
+```bash
+# docker run / 命名卷
+docker stop familyparcel
+docker run --rm -v familyparcel-data:/data -v "$PWD":/backup alpine \
+  tar czf /backup/familyparcel-backup.tgz -C /data .
+docker start familyparcel
+
+# compose / bind mount：直接压缩 ./data 目录即可
+tar czf familyparcel-backup.tgz -C ./data .
+```
+
+升级：
+
+```bash
+# docker run 方式
+docker pull ghcr.io/727944507/familyparcel:latest
+docker stop familyparcel && docker rm familyparcel
+# 再执行 2.1 中同一条 docker run（卷名不变，数据保留）
+
+# compose 方式
+docker compose pull && docker compose up -d
+```
+
+配置和数据都在卷里，重建容器不会丢。想回退，把镜像标签换成旧版本即可（如 `:main` 或历史 digest）。
+
+卸载（**会删除数据，先备份**）：
+
+```bash
+docker rm -f familyparcel
+docker volume rm familyparcel-data    # compose 的 ./data 直接删目录
+```
 
 > 想改抓取规则、接外部数据库、或分开跑两个容器，请用下面的「源码部署」方式。
 
@@ -165,7 +260,22 @@ docker compose up -d
 在「个人设置 → 通知」用逐渠道「测试」按钮排查。Bark 地址只填 `https://api.day.app/<你的Key>`，不要带 `/title/body` 路径。
 
 **忘记管理员密码**
-数据库 `data/hub.sqlite` 中 `users` 表的密码是 PBKDF2 加盐哈希，无法直接反推。请在前台走邀请码流程新建一个管理员，或用开发环境脚本重置。
+密码是 PBKDF2 加盐哈希，无法反推，但可以直接重置。单镜像容器执行（把 `新密码` 换成你要设的密码，至少 6 位）：
+
+```bash
+docker exec -it familyparcel python3 - <<'PY'
+import hashlib, secrets, sqlite3
+pw = '新密码'
+salt = secrets.token_hex(16)
+h = hashlib.pbkdf2_hmac('sha256', pw.encode(), bytes.fromhex(salt), 180000).hex()
+con = sqlite3.connect('/app/data/hub.sqlite')
+con.execute('UPDATE users SET pass_hash=?, salt=?, must_change=1 WHERE id=?', (h, salt, 'admin'))
+con.commit(); con.close()
+print('已重置 admin 密码，下次登录会强制改密')
+PY
+```
+
+源码部署改成本机数据库路径 `data/hub.sqlite` 执行同样脚本即可。重置后请用新密码登录并再次修改。
 
 ---
 

@@ -8,22 +8,50 @@
 | Host | Always-on Linux (Synology / fnOS / QNAP / any server) |
 | Memory | ≥ 2 GB free (collector Chromium is memory-hungry) |
 | Disk | ≥ 2 GB (Playwright browsers + runtime data) |
-| Ports | 8793 (API/UI) and 8791 (collector, internal) must be free |
+| Ports | 8793 (API/UI) must be free; 8791 only needed for "From source" |
 
-> The collector uses **host networking** and binds port 8791 on the host. Use it on a home LAN only — never expose 8791 to the internet.
+> The **single image** in section 2 uses bridge networking: 8791 is internal to the container and never binds a host port. Only the "From source" method from section 3 uses host networking and exposes 8791 on the host. Keep it on a home LAN — never expose 8791 to the internet.
 
-## 2. Prebuilt image (recommended, single container)
+## 2. Single image (recommended: docker pull and run)
 
-A **single image** is published on GHCR: the API and collector run as two processes in one container, tokens are paired automatically, for amd64 and arm64. Ideal if you just want to run it without touching code.
+GHCR publishes a **single image** `ghcr.io/727944507/familyparcel:latest`: supervisor runs the API (8793) and collector (8791, internal only) in one container, for `linux/amd64` and `linux/arm64` (works directly on ARM NAS models from fnOS / Synology). Chromium is bundled; tokens are generated and paired on first boot — **no `init.sh` and no manual secrets**.
+
+Package page: <https://github.com/users/727944507/packages/container/package/familyparcel>
+
+### 2.1 Plain Docker command
 
 ```bash
+# Optional: pull first (docker run also pulls automatically)
+docker pull ghcr.io/727944507/familyparcel:latest
+
 docker run -d --name familyparcel \
+  --restart unless-stopped \
+  -e TZ=Asia/Shanghai \
   -p 8793:8793 \
   -v familyparcel-data:/app/data \
   ghcr.io/727944507/familyparcel:latest
 ```
 
-Equivalent Compose (save as `docker-compose.yml`, then `docker compose up -d`):
+| Option | Meaning |
+| --- | --- |
+| `-p 8793:8793` | host port : container port. The container always uses 8793; change the left side, e.g. `-p 8888:8793` |
+| `-v familyparcel-data:/app/data` | named volume for the database, config, login states, QR codes, logs and avatars — data survives container removal |
+| `--restart unless-stopped` | start on boot and restart on failure |
+| `-e TZ=Asia/Shanghai` | timezone for the collection schedule and log timestamps |
+
+To use a host directory instead of a named volume, replace `-v familyparcel-data:/app/data` with `-v /vol1/1000/familyparcel-data:/app/data` (directory must be writable).
+
+Check status and logs:
+
+```bash
+docker ps --filter name=familyparcel
+docker logs -f familyparcel
+curl http://127.0.0.1:8793/health    # {"version":"4.7.2", ...}
+```
+
+### 2.2 Docker Compose (recommended for long-running installs)
+
+Create `docker-compose.yml` (the repo ships an identical `docker-compose.image.yml`):
 
 ```yaml
 services:
@@ -32,22 +60,87 @@ services:
     container_name: familyparcel
     restart: unless-stopped
     ports:
-      - "8793:8793"
+      - "8793:8793"          # left side is the external port, e.g. 8888
     volumes:
-      - ./data:/app/data
+      - ./data:/app/data     # all data and config
     environment:
       - TZ=Asia/Shanghai
 ```
 
-Notes:
+Download the ready-made file and start:
 
-- **Persistence**: the database, config, collector login state, QR codes, logs and avatars all live in `/app/data` — mount one volume and data survives recreation.
-- **No token setup**: the entrypoint generates and pairs the hub token and QR token on first boot, writing them into the in-volume config. Existing config is never overwritten.
-- **Ports**: the container always listens on 8793 internally (collector 8791 is internal-only). To change the external port, edit the left side of `-p`, e.g. `-p 8888:8793`.
-- **Network**: bridge networking is fine — no host network needed, and 8791 never occupies a host port.
-- **Self-healing**: supervisor manages both processes and restarts either one if it crashes. Check logs with `docker logs familyparcel`.
+```bash
+curl -O https://raw.githubusercontent.com/727944507/FamilyParcel/main/docker-compose.image.yml
+docker compose -f docker-compose.image.yml up -d
+```
 
-Open `http://<YOUR_IP>:8793/` (admin at `/admin/`), default `admin / admin` — **change the password immediately**. The collector image already bundles Chromium; after binding an account it collects roughly every 15 minutes.
+If you created your own `docker-compose.yml`:
+
+```bash
+docker compose up -d                         # create and start
+docker compose ps                            # status
+docker compose logs -f                       # logs
+docker compose pull && docker compose up -d  # pull new image and recreate
+docker compose down                          # stop/remove container, keep ./data
+```
+
+> Bridge networking is enough for the single image — no host network needed, and 8791 never occupies a host port. The two-container "From source" method below does need host networking and port 8791.
+
+### 2.3 First login and default account
+
+1. Open `http://<YOUR_IP>:8793/` (any device on the same LAN). The admin panel is `http://<YOUR_IP>:8793/admin/`.
+2. **Default user: `admin`; default password: `admin`.** The first frontend login forces a "change default password" form — enter `admin` as the old password and a new one (at least 6 characters). Use the new password for the admin panel. Change it before giving access to family members.
+3. Add family accounts or invite codes under admin "Members", with roles (Admin / Leader / Member) and groups. New registrations start ungrouped and can use their own private space.
+4. Each member binds Taobao / Pinduoduo / JD under frontend "Platform Accounts": QR login; use "Assisted verification" for slider / SMS / voice challenges by watching the collector live; if scanning keeps failing, import a browser cookie.
+5. Configure Bark / Email / Telegram / WeCom / DingTalk / Webhook under "Personal Settings → Notifications" and verify with each channel's test button.
+6. Binding triggers an immediate scrape, then collection runs every 15 minutes; results appear on the board.
+
+### 2.4 Data, backup and upgrades
+
+All mutable data lives in `/app/data` (the `familyparcel-data` volume or compose `./data`):
+
+| Path | Contents |
+| --- | --- |
+| `config.hub.json` | API config (communication and QR tokens, generated on first boot) |
+| `config.json` | Collector config (paired tokens, platforms and interval) |
+| `hub.sqlite` | Users, groups, pickup codes, notes (SQLite default) |
+| `state/` | Per-platform login states and QR codes |
+| `dump/` | Logs and raw page dumps for troubleshooting |
+| `avatars/` | Uploaded avatars |
+
+Back up (stop the container first to avoid a partial write):
+
+```bash
+# docker run / named volume
+docker stop familyparcel
+docker run --rm -v familyparcel-data:/data -v "$PWD":/backup alpine \
+  tar czf /backup/familyparcel-backup.tgz -C /data .
+docker start familyparcel
+
+# compose / bind mount: just archive ./data
+tar czf familyparcel-backup.tgz -C ./data .
+```
+
+Upgrade:
+
+```bash
+# docker run
+docker pull ghcr.io/727944507/familyparcel:latest
+docker stop familyparcel && docker rm familyparcel
+# Re-run the same docker run command from 2.1 (same volume name, data preserved)
+
+# compose
+docker compose pull && docker compose up -d
+```
+
+Config and data are in the volume, so recreating the container is safe. To roll back, use an older image tag (e.g. `:main` or a previous digest).
+
+Uninstall (**deletes data — back up first**):
+
+```bash
+docker rm -f familyparcel
+docker volume rm familyparcel-data    # for compose, delete ./data directly
+```
 
 > To tweak scrapers, use an external database, or run the two containers separately, use the "From source" method below.
 
@@ -165,7 +258,22 @@ Binding triggers an immediate scrape; afterwards it runs every `interval_min`. I
 Use the per-channel test button under "Personal Settings → Notifications". For Bark, enter only `https://api.day.app/<your-key>` — no `/title/body` suffix.
 
 **Forgot admin password**
-Passwords in `data/hub.sqlite` are salted PBKDF2 hashes and cannot be reversed. Create a new admin via an invite code, or reset with a developer script.
+Passwords are salted PBKDF2 hashes and cannot be reversed, but can be reset directly. In the single-image container (replace `NEW_PASSWORD` with your password, at least 6 characters):
+
+```bash
+docker exec -it familyparcel python3 - <<'PY'
+import hashlib, secrets, sqlite3
+pw = 'NEW_PASSWORD'
+salt = secrets.token_hex(16)
+h = hashlib.pbkdf2_hmac('sha256', pw.encode(), bytes.fromhex(salt), 180000).hex()
+con = sqlite3.connect('/app/data/hub.sqlite')
+con.execute('UPDATE users SET pass_hash=?, salt=?, must_change=1 WHERE id=?', (h, salt, 'admin'))
+con.commit(); con.close()
+print('admin password reset; you will be asked to change it on next login')
+PY
+```
+
+For a source deployment, run the same script against the local `data/hub.sqlite`. Log in with the new password and change it again when prompted.
 
 ---
 

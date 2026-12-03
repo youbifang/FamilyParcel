@@ -39,28 +39,70 @@
 
 ## 快速开始
 
-### 方式 A：预制镜像（最省事，推荐）
+两种部署方式：**只想直接用，选方式 A（单镜像，推荐）**；**要改抓取规则或接外部数据库，选方式 B（源码）**。完整说明见 [部署指南](docs/DEPLOY.zh-CN.md)。
 
-已发布**单镜像**到 GHCR，API + 采集器打包在一起，amd64 / arm64 双架构，无需克隆仓库、无需配置 token：
+### 方式 A：GHCR 单镜像（最省事，推荐）
+
+镜像 `ghcr.io/727944507/familyparcel:latest` 把 API + 采集器打进一个容器，支持 amd64 / arm64，内置 Chromium；首次启动自动生成并配对 token，**无需克隆仓库、无需手工配置密钥**。
+
+**A1. 普通命令（docker run）**
 
 ```bash
+# 可先拉取；docker run 找不到本地镜像时也会自动拉取
+docker pull ghcr.io/727944507/familyparcel:latest
+
 docker run -d --name familyparcel \
+  --restart unless-stopped \
+  -e TZ=Asia/Shanghai \
   -p 8793:8793 \
   -v familyparcel-data:/app/data \
   ghcr.io/727944507/familyparcel:latest
 ```
 
-或用 Compose：
+- `-p 8793:8793`：左边是宿主机端口，右边固定为容器内 8793；改外部端口如 `-p 8888:8793`；
+- `-v familyparcel-data:/app/data`：命名卷保存数据库、配置、登录态、二维码、日志、头像，删容器不丢数据；
+- `--restart unless-stopped`：开机自启、异常自动拉起；`TZ` 影响采集计划与日志时间。
+
+**A2. Docker Compose（推荐长期运行）**
+
+新建 `docker-compose.yml`：
+
+```yaml
+services:
+  familyparcel:
+    image: ghcr.io/727944507/familyparcel:latest
+    container_name: familyparcel
+    restart: unless-stopped
+    ports:
+      - "8793:8793"          # 左边可改成 8888 等外部端口
+    volumes:
+      - ./data:/app/data     # 所有持久化数据
+    environment:
+      - TZ=Asia/Shanghai
+```
+
+或下载仓库里的同款文件：
 
 ```bash
-# 下载单文件后直接启动
 curl -O https://raw.githubusercontent.com/727944507/FamilyParcel/main/docker-compose.image.yml
 docker compose -f docker-compose.image.yml up -d
 ```
 
-打开 `http://<你的IP>:8793/`，后台在 `/admin/`。首次启动自动随机生成并配对所有 token，默认账号 `admin / admin`（**请立即改密**）。所有数据存在 `familyparcel-data` 卷里，容器重建不丢。
+```bash
+docker compose ps                            # 状态
+docker compose logs -f                       # 日志
+docker compose pull && docker compose up -d  # 升级镜像
+docker compose down                          # 停容器，数据保留在 ./data
+```
 
-> 换对外端口只需改 `-p` 左边的数字（如 `-p 8888:8793`），容器内固定 8793。
+**首次访问与默认账号**
+
+- 前台 `http://<你的IP>:8793/`，后台 `http://<你的IP>:8793/admin/`；
+- 默认账号 `admin`，默认密码 `admin`。**首次登录前台会强制要求改密（至少 6 位），改完后台用新密码登录**；
+- 后台添加成员并分配角色（管理员 / 组长 / 成员）；成员在前台「平台账号」绑定淘宝 / 拼多多 / 京东，支持扫码、Cookie 导入、人工协助验证；到「个人设置 → 通知」配置并测试推送渠道；
+- 健康检查：`curl http://<你的IP>:8793/health`，返回 `{"version":"4.7.2", ...}` 即正常。绑定账号后立刻抓一轮，之后每 15 分钟采集一次。
+
+> 单镜像用 bridge 网络即可，采集器 8791 只在容器内通信，不要映射到公网。数据备份、升级回滚、常见问题见 [部署指南](docs/DEPLOY.zh-CN.md)。
 
 ### 方式 B：源码部署（可改代码 / 自定义）
 
@@ -148,7 +190,7 @@ cd admin-frontend && npm run build
 
 ## 安全说明
 
-- 所有配置 token 在部署时由 `init.sh` 随机生成，仓库内只有占位模板；
+- 所有配置 token 在部署时随机生成（源码部署由 `init.sh`、单镜像由容器 entrypoint），仓库内只有占位模板；
 - 登录支持图形验证码与可选滑块，失败有爆破节流；
 - 二维码链接带 token 且防路径穿越，扫码只能观看自己账号的采集画面；
 - 通知渠道做了 SSRF 与邮箱头注入防护；
