@@ -38,7 +38,7 @@ FamilyParcel offers three deployment methods. Start with this comparison table t
 
 ### 2.2 Manual install with the signed package
 
-Download `familyparcel.fpk` from [GitHub Releases](https://github.com/727944507/FamilyParcel/releases/tag/v4.8.1) (signed with the fnOS developer certificate):
+Download `familyparcel.fpk` from [GitHub Releases](https://github.com/youbifang/FamilyParcel/releases/tag/v4.8.1) (signed with the fnOS developer certificate):
 
 1. App Center → "Manual / Local install" at the top right;
 2. Select the downloaded `familyparcel.fpk`;
@@ -46,7 +46,7 @@ Download `familyparcel.fpk` from [GitHub Releases](https://github.com/727944507/
 
 ### 2.3 Installation time (important)
 
-The image `ghcr.io/727944507/familyparcel:latest` is ~**2.9 GB** (bundles Playwright and Chromium / Firefox / WebKit), so the first install pulls it from GHCR:
+The image `ghcr.io/youbifang/familyparcel:latest` is ~**2.9 GB** (bundles Playwright and Chromium / Firefox / WebKit), so the first install pulls it from GHCR:
 
 - **First install takes about 5–10 minutes**; the progress bar lingering at **55%** is the App Center waiting for the image download and Compose project creation — **not a freeze, do not cancel or reinstall**;
 - Reinstalls with a cached image take 1–3 minutes;
@@ -81,22 +81,22 @@ App data lives at the real NAS path `/vol2/@appdata/familyparcel` (the volume nu
 
 ## 3. Docker single image deployment (recommended)
 
-The GHCR single image `ghcr.io/727944507/familyparcel:latest` runs API (8793) and collector (8791, internal) in one container via supervisor, for `linux/amd64` and `linux/arm64`. Chromium is included; tokens are generated and paired on first boot — **no `init.sh`, no manual secrets**.
+The GHCR single image `ghcr.io/youbifang/familyparcel:latest` runs API (8793) and collector (8791, internal) in one container via supervisor, for `linux/amd64` and `linux/arm64`. Chromium is included; tokens are generated and paired on first boot — **no `init.sh`, no manual secrets**.
 
-Image package page: <https://github.com/users/727944507/packages/container/package/familyparcel>
+Image package page: <https://github.com/users/youbifang/packages/container/package/familyparcel>
 
 ### 3.1 Plain Docker command (docker run)
 
 ```bash
 # Optional: pull first (docker run also pulls automatically)
-docker pull ghcr.io/727944507/familyparcel:latest
+docker pull ghcr.io/youbifang/familyparcel:latest
 
 docker run -d --name familyparcel \
   --restart unless-stopped \
   -e TZ=Asia/Shanghai \
   -p 8793:8793 \
   -v familyparcel-data:/app/data \
-  ghcr.io/727944507/familyparcel:latest
+  ghcr.io/youbifang/familyparcel:latest
 ```
 
 Parameters:
@@ -126,7 +126,7 @@ Create `docker-compose.yml` (a matching `docker-compose.image.yml` is in the rep
 ```yaml
 services:
   familyparcel:
-    image: ghcr.io/727944507/familyparcel:latest
+    image: ghcr.io/youbifang/familyparcel:latest
     container_name: familyparcel
     restart: unless-stopped
     ports:
@@ -141,7 +141,7 @@ services:
 One-line download and start:
 
 ```bash
-curl -O https://raw.githubusercontent.com/727944507/FamilyParcel/main/docker-compose.image.yml
+curl -O https://raw.githubusercontent.com/youbifang/FamilyParcel/main/docker-compose.image.yml
 docker compose -f docker-compose.image.yml up -d
 ```
 
@@ -196,7 +196,7 @@ Upgrade:
 
 ```bash
 # docker run
-docker pull ghcr.io/727944507/familyparcel:latest
+docker pull ghcr.io/youbifang/familyparcel:latest
 docker stop familyparcel && docker rm familyparcel
 # rerun the same docker run command from 3.1 (same volume name, data kept)
 
@@ -222,7 +222,7 @@ For custom scrapers, an external database, or two separate containers.
 ### 4.1 Get the code and initialize
 
 ```bash
-git clone https://github.com/727944507/FamilyParcel.git
+git clone https://github.com/youbifang/FamilyParcel.git
 cd FamilyParcel
 sh init.sh
 ```

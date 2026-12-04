@@ -6,7 +6,7 @@
 #   docker run -d --name familyparcel \
 #     -p 8793:8793 \
 #     -v familyparcel-data:/app/data \
-#     ghcr.io/727944507/familyparcel:latest
+#     ghcr.io/youbifang/familyparcel:latest
 #
 # 首次启动 entrypoint 会自动生成并配对两组 token，无需手工配置。
 # 持久化数据（数据库 / 配置 / 登录态 / 日志 / 头像）全部在 /app/data。

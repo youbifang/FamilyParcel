@@ -38,7 +38,7 @@ FamilyParcel 提供三种部署方式，本文逐一详解。先看这张对比�
 
 ### 2.2 用签名包手动安装
 
-从 [GitHub Releases](https://github.com/727944507/FamilyParcel/releases/tag/v4.8.1) 下载 `familyparcel.fpk`（已用飞牛开发者证书签名的正式包）：
+从 [GitHub Releases](https://github.com/youbifang/FamilyParcel/releases/tag/v4.8.1) 下载 `familyparcel.fpk`（已用飞牛开发者证书签名的正式包）：
 
 1. 应用中心 → 右上角「手动安装 / 本地安装」；
 2. 选择下载好的 `familyparcel.fpk`；
@@ -46,7 +46,7 @@ FamilyParcel 提供三种部署方式，本文逐一详解。先看这张对比�
 
 ### 2.3 安装耗时说明（重要）
 
-镜像 `ghcr.io/727944507/familyparcel:latest` 约 **2.9GB**（内置 Playwright 与 Chromium / Firefox / WebKit），首次安装需要从 GHCR 拉取：
+镜像 `ghcr.io/youbifang/familyparcel:latest` 约 **2.9GB**（内置 Playwright 与 Chromium / Firefox / WebKit），首次安装需要从 GHCR 拉取：
 
 - **首次安装预计 5–10 分钟**，进度条常在 **55%** 停留较久，这是飞牛应用中心等待镜像下载与创建 Compose 项目的过程，**并非卡死，请勿取消或反复重装**；
 - 镜像已缓存后重装一般 1–3 分钟；
@@ -81,22 +81,22 @@ FamilyParcel 提供三种部署方式，本文逐一详解。先看这张对比�
 
 ## 3. Docker 单镜像部署（推荐）
 
-GHCR 单镜像 `ghcr.io/727944507/familyparcel:latest` 用 supervisor 在一个容器里同时跑 API（8793）和采集器（8791，仅容器内通信），支持 `linux/amd64` 与 `linux/arm64`。Chromium 已内置，首次启动自动生成并配对全部 token，**不用执行 `init.sh`，也不用手写密钥**。
+GHCR 单镜像 `ghcr.io/youbifang/familyparcel:latest` 用 supervisor 在一个容器里同时跑 API（8793）和采集器（8791，仅容器内通信），支持 `linux/amd64` 与 `linux/arm64`。Chromium 已内置，首次启动自动生成并配对全部 token，**不用执行 `init.sh`，也不用手写密钥**。
 
-镜像包页面：<https://github.com/users/727944507/packages/container/package/familyparcel>
+镜像包页面：<https://github.com/users/youbifang/packages/container/package/familyparcel>
 
 ### 3.1 普通命令部署（docker run）
 
 ```bash
 # 可先拉取；本地没有镜像时 docker run 也会自动拉取
-docker pull ghcr.io/727944507/familyparcel:latest
+docker pull ghcr.io/youbifang/familyparcel:latest
 
 docker run -d --name familyparcel \
   --restart unless-stopped \
   -e TZ=Asia/Shanghai \
   -p 8793:8793 \
   -v familyparcel-data:/app/data \
-  ghcr.io/727944507/familyparcel:latest
+  ghcr.io/youbifang/familyparcel:latest
 ```
 
 参数说明：
@@ -126,7 +126,7 @@ curl http://127.0.0.1:8793/health    # {"version":"4.8.1", ...}
 ```yaml
 services:
   familyparcel:
-    image: ghcr.io/727944507/familyparcel:latest
+    image: ghcr.io/youbifang/familyparcel:latest
     container_name: familyparcel
     restart: unless-stopped
     ports:
@@ -141,7 +141,7 @@ services:
 一行下载现成文件并启动：
 
 ```bash
-curl -O https://raw.githubusercontent.com/727944507/FamilyParcel/main/docker-compose.image.yml
+curl -O https://raw.githubusercontent.com/youbifang/FamilyParcel/main/docker-compose.image.yml
 docker compose -f docker-compose.image.yml up -d
 ```
 
@@ -196,7 +196,7 @@ tar czf familyparcel-backup.tgz -C ./data .
 
 ```bash
 # docker run 方式
-docker pull ghcr.io/727944507/familyparcel:latest
+docker pull ghcr.io/youbifang/familyparcel:latest
 docker stop familyparcel && docker rm familyparcel
 # 再执行 3.1 中同一条 docker run（卷名不变，数据保留）
 
@@ -222,7 +222,7 @@ docker volume rm familyparcel-data    # compose 的 ./data 直接删目录
 ### 4.1 获取代码并初始化
 
 ```bash
-git clone https://github.com/727944507/FamilyParcel.git
+git clone https://github.com/youbifang/FamilyParcel.git
 cd FamilyParcel
 sh init.sh
 ```

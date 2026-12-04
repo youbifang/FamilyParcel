@@ -90,11 +90,11 @@ Published on the fnOS App Center — search for "**家庭取件码共享**" (Fam
 
 > On uninstall, the wizard offers "Keep data (recommended)" or "Delete all data" — always choose **Keep data** when upgrading or reinstalling.
 
-The signed package is on [GitHub Releases](https://github.com/727944507/FamilyParcel/releases/tag/v4.8.1) as `familyparcel.fpk`; import it via "Manual / Local install" in the App Center. Full steps: [Deployment Guide](docs/DEPLOY.md#2-fnos-app-center-installation).
+The signed package is on [GitHub Releases](https://github.com/youbifang/FamilyParcel/releases/tag/v4.8.1) as `familyparcel.fpk`; import it via "Manual / Local install" in the App Center. Full steps: [Deployment Guide](docs/DEPLOY.md#2-fnos-app-center-installation).
 
 ### Option B: Docker single image (recommended for Linux / NAS)
 
-The GHCR single image `ghcr.io/727944507/familyparcel:latest` bundles API + collector in one container for `linux/amd64` and `linux/arm64`, with Chromium included. Tokens are generated and paired on first boot — **no cloning, no manual secret setup**.
+The GHCR single image `ghcr.io/youbifang/familyparcel:latest` bundles API + collector in one container for `linux/amd64` and `linux/arm64`, with Chromium included. Tokens are generated and paired on first boot — **no cloning, no manual secret setup**.
 
 **B1. One-liner (docker run)**
 
@@ -104,13 +104,13 @@ docker run -d --name familyparcel \
   -e TZ=Asia/Shanghai \
   -p 8793:8793 \
   -v familyparcel-data:/app/data \
-  ghcr.io/727944507/familyparcel:latest
+  ghcr.io/youbifang/familyparcel:latest
 ```
 
 **B2. Docker Compose (recommended for long-running installs)**
 
 ```bash
-curl -O https://raw.githubusercontent.com/727944507/FamilyParcel/main/docker-compose.image.yml
+curl -O https://raw.githubusercontent.com/youbifang/FamilyParcel/main/docker-compose.image.yml
 docker compose -f docker-compose.image.yml up -d
 ```
 
@@ -119,7 +119,7 @@ Or create `docker-compose.yml`:
 ```yaml
 services:
   familyparcel:
-    image: ghcr.io/727944507/familyparcel:latest
+    image: ghcr.io/youbifang/familyparcel:latest
     container_name: familyparcel
     restart: unless-stopped
     ports:
@@ -148,7 +148,7 @@ Full parameter table, backup and rollback: [Deployment Guide](docs/DEPLOY.md#3-d
 ### Option C: From source (for custom scrapers or external databases)
 
 ```bash
-git clone https://github.com/727944507/FamilyParcel.git
+git clone https://github.com/youbifang/FamilyParcel.git
 cd FamilyParcel
 sh init.sh                 # generate tokens, prepare config and directories
 docker compose up -d       # start API + collector containers

@@ -90,11 +90,11 @@
 
 > 卸载时向导会让你选「保留数据（推荐）」还是「完全删除数据」——升级或重装务必选**保留数据**。
 
-手动安装包从 [GitHub Releases](https://github.com/727944507/FamilyParcel/releases/tag/v4.8.1) 下载 `familyparcel.fpk`（签名包），在应用中心选「手动安装 / 本地安装」导入。完整步骤见 [部署指南](docs/DEPLOY.zh-CN.md#2-飞牛-fnos-应用中心安装)。
+手动安装包从 [GitHub Releases](https://github.com/youbifang/FamilyParcel/releases/tag/v4.8.1) 下载 `familyparcel.fpk`（签名包），在应用中心选「手动安装 / 本地安装」导入。完整步骤见 [部署指南](docs/DEPLOY.zh-CN.md#2-飞牛-fnos-应用中心安装)。
 
 ### 方式 B：Docker 单镜像（推荐给普通 Linux / NAS）
 
-GHCR 单镜像 `ghcr.io/727944507/familyparcel:latest` 把 API + 采集器打进一个容器，支持 `linux/amd64` 与 `linux/arm64`，内置 Chromium；首次启动自动生成并配对全部 token，**无需克隆仓库、无需手工配置密钥**。
+GHCR 单镜像 `ghcr.io/youbifang/familyparcel:latest` 把 API + 采集器打进一个容器，支持 `linux/amd64` 与 `linux/arm64`，内置 Chromium；首次启动自动生成并配对全部 token，**无需克隆仓库、无需手工配置密钥**。
 
 **B1. 一行命令（docker run）**
 
@@ -104,13 +104,13 @@ docker run -d --name familyparcel \
   -e TZ=Asia/Shanghai \
   -p 8793:8793 \
   -v familyparcel-data:/app/data \
-  ghcr.io/727944507/familyparcel:latest
+  ghcr.io/youbifang/familyparcel:latest
 ```
 
 **B2. Docker Compose（推荐长期运行）**
 
 ```bash
-curl -O https://raw.githubusercontent.com/727944507/FamilyParcel/main/docker-compose.image.yml
+curl -O https://raw.githubusercontent.com/youbifang/FamilyParcel/main/docker-compose.image.yml
 docker compose -f docker-compose.image.yml up -d
 ```
 
@@ -119,7 +119,7 @@ docker compose -f docker-compose.image.yml up -d
 ```yaml
 services:
   familyparcel:
-    image: ghcr.io/727944507/familyparcel:latest
+    image: ghcr.io/youbifang/familyparcel:latest
     container_name: familyparcel
     restart: unless-stopped
     ports:
@@ -148,7 +148,7 @@ docker compose down                          # 停止，数据保留
 ### 方式 C：源码部署（要改抓取规则或接外部数据库）
 
 ```bash
-git clone https://github.com/727944507/FamilyParcel.git
+git clone https://github.com/youbifang/FamilyParcel.git
 cd FamilyParcel
 sh init.sh                 # 生成随机 token、准备配置与目录
 docker compose up -d       # 启动 API + 采集器两个容器

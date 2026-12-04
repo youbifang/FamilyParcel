@@ -11,7 +11,7 @@
 
 services:
   familyparcel:
-    image: ghcr.io/727944507/familyparcel:latest
+    image: ghcr.io/youbifang/familyparcel:latest
     container_name: familyparcel
     restart: unless-stopped
     ports:
