@@ -39,6 +39,11 @@ RUN apt-get update \
 
 # Python 依赖。分组安装：核心依赖必需，冷门数据库驱动在 arm64 上可能无 wheel，
 # 失败不阻断构建（默认 SQLite 不依赖它们，需要时可在容器内自行补装）。
+#
+# 注意：playwright 必须显式安装并校验。playwright 官方 python 镜像只保证
+# 浏览器二进制与系统库齐全，Python 包在某些构建/缓存分支下可能缺失；
+# 采集器 import 失败会直接导致「绑定服务不可用」。这里强制安装 + 构建期
+# import 校验，确保镜像里运行时一定拿得到该模块。
 COPY backend/requirements.txt /app/requirements.txt
 RUN python3 -m pip install --no-cache-dir \
       'fastapi>=0.115,<1' \
@@ -48,6 +53,12 @@ RUN python3 -m pip install --no-cache-dir \
       'psycopg[binary]>=3.1,<4' \
       'pymysql>=1.1,<2' \
  || python3 -m pip install --no-cache-dir -r /app/requirements.txt
+
+# 采集器核心依赖：显式、强制安装 playwright Python 包。
+# 版本必须与基础镜像内置的浏览器 v1.56.0 精确一致，否则 Playwright 会因
+# 浏览器版本不匹配而报「Executable doesn't exist」。构建期同时校验 import。
+RUN python3 -m pip install --no-cache-dir --force-reinstall 'playwright==1.56.0' \
+ && python3 -c 'import playwright.sync_api; print("[docker] playwright OK")'
 RUN python3 -m pip install --no-cache-dir 'pymssql>=2.2,<3' 'oracledb>=2.0,<3' \
  || echo '[docker] 可选数据库驱动（MSSQL/Oracle）安装失败，默认 SQLite 不受影响'
 
