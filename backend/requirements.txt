@@ -1,4 +1,4 @@
-fastapi>=0.115,<1
+fastapi>=0.115,<0.165
 uvicorn[standard]>=0.30,<1
 captcha>=0.5,<1
 pillow>=10,<14
