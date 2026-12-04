@@ -40,8 +40,11 @@ from . import db as db_mod
 from .location import extract_location, normalize_package
 
 HERE = Path(__file__).resolve().parent
-VERSION = "4.7.9"
+VERSION = "4.8.0"
 CHANGELOG = [
+    ("4.8.0", "2026-12-04",
+     "修复组长转让时候选为空导致误撤销组长：空目标/非本组成员一律拒绝，前端无候选时禁用确认按钮；"
+     "「组长可管理组员」默认开启（含老组升级）；群组成员列表展示头像。"),
     ("4.7.9", "2026-12-04",
      "修复组长转让时候选成员为空：下拉改为读取当前组成员，不再受「组员管理」开关与主组限制，"
      "自动排除自己、管理员和停用成员。"),

@@ -120,8 +120,10 @@ class GroupMemberTests(unittest.TestCase):
 
     def test_leader_can_transfer_without_member_manage_switch(self):
         """组长转让不依赖「组员管理」开关，候选必须来自当前组成员。"""
-        # 默认 leader_can_invite=0，can_manage_members 为 False（复现用户场景）。
-        self.assertFalse(main.HUB.auth.can_manage_members(main.HUB.auth.user("leader")))
+        # 即便关闭组员管理开关，现任组长仍可转让：先关掉以覆盖该场景。
+        main.HUB.auth.db.execute(
+            "UPDATE groups SET leader_can_invite=0 WHERE id='home'")
+        main.HUB.auth.db.commit()
 
         self._login("leader")
         # 转让候选接口只要求是当前组成员，组长一定能拿到。
@@ -139,6 +141,50 @@ class GroupMemberTests(unittest.TestCase):
         row = main.HUB.auth.db.execute(
             "SELECT leader_id FROM groups WHERE id=?", ("home",)).fetchone()
         self.assertEqual(row["leader_id"], "bob")
+
+
+    def test_empty_transfer_target_never_revokes_leader(self):
+        """回归：转让候选为空时点确认，不能把现任组长撤销/降级。"""
+        auth = main.HUB.auth
+        self.assertEqual(
+            auth.db.execute("SELECT leader_id FROM groups WHERE id='home'").fetchone()["leader_id"],
+            "leader")
+        self._login("leader")
+        for body in ({"group_id": "home", "to_id": ""},
+                     {"group_id": "home", "to_id": "   "},
+                     {"group_id": "home"}):
+            r = self.client.post("/api/v1/groups/transfer", json=body)
+            self.assertEqual(r.status_code, 400, f"空目标不应成功：{body}")
+            row = auth.db.execute("SELECT leader_id FROM groups WHERE id='home'").fetchone()
+            self.assertEqual(row["leader_id"], "leader", "组长不能被清空")
+            self.assertEqual(auth.user("leader")["role"], "leader", "组长不能被降级")
+
+    def test_transfer_to_non_member_rejected(self):
+        """接任人必须已是本组成员，否则不变更组长。"""
+        auth = main.HUB.auth
+        auth.create_user("outsider", "外人", "StrongPass1!", "user", "")
+        self._login("leader")
+        r = self.client.post("/api/v1/groups/transfer",
+                             json={"group_id": "home", "to_id": "outsider"})
+        self.assertEqual(r.status_code, 400)
+        self.assertEqual(
+            auth.db.execute("SELECT leader_id FROM groups WHERE id='home'").fetchone()["leader_id"],
+            "leader")
+
+    def test_leader_can_manage_by_default(self):
+        """组长默认即可管理本组成员（leader_can_invite 默认开启）。"""
+        auth = main.HUB.auth
+        row = auth.db.execute(
+            "SELECT leader_can_invite FROM groups WHERE id='home'").fetchone()
+        self.assertEqual(row["leader_can_invite"], 1)
+        self.assertTrue(auth.can_manage_members(auth.user("leader")))
+        # 新建组也默认开启。
+        auth.create_group("home2", "第二组")
+        auth.create_user("leader2", "组长2", "StrongPass1!", "leader", "home2")
+        auth.set_group_leader("home2", "leader2")
+        row2 = auth.db.execute(
+            "SELECT leader_can_invite FROM groups WHERE id='home2'").fetchone()
+        self.assertEqual(row2["leader_can_invite"], 1)
 
 
 if __name__ == "__main__":

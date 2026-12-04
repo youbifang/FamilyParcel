@@ -268,7 +268,11 @@ class Auth:
         if not db.has_column("groups", "leader_id"):
             db.add_column("groups", "leader_id", length=64)
         if not db.has_column("groups", "leader_can_invite"):
-            db.add_column("groups", "leader_can_invite", kind="bool", default=0)
+            db.add_column("groups", "leader_can_invite", kind="bool", default=1)
+        # 默认组长即可管理本组成员：老库里关掉的组一次性改为开启（用户仍可在后台手动关闭）。
+        if db.has_column("groups", "leader_can_invite"):
+            db.execute("UPDATE groups SET leader_can_invite=1 WHERE leader_can_invite=0 OR leader_can_invite IS NULL")
+            db.commit()
         if not db.has_column("users", "avatar_color"):
             db.add_column("users", "avatar_color", length=16)
         if not db.has_column("users", "avatar_file"):
@@ -499,8 +503,9 @@ class Auth:
             return False, "组名不能为空"
         if self.db.execute("SELECT 1 FROM groups WHERE id=?", (gid,)).fetchone():
             return False, f"组 {gid} 已存在"
-        self.db.execute("INSERT INTO groups(id,name,created_at) VALUES(?,?,?)",
-                        (gid, name, now_iso()))
+        self.db.execute(
+            "INSERT INTO groups(id,name,created_at,leader_can_invite) VALUES(?,?,?,1)",
+            (gid, name, now_iso()))
         self.db.commit()
         return True, "已创建组"
 
@@ -865,8 +870,18 @@ class Auth:
         g = self.db.execute("SELECT leader_id FROM groups WHERE id=?", (gid,)).fetchone()
         if not g or g["leader_id"] != from_uid:
             return False, "只有现任组长能转让"
+        to_uid = (to_uid or "").strip().lower()
+        # 关键：空目标不能走 set_group_leader，否则会被当成「撤销组长」，
+        # 导致现任组长权限被清空（用户转让时候选列表为空就会触发）。
+        if not to_uid:
+            return False, "请先选择要接任的组员"
         if to_uid == from_uid:
             return False, "不能转让给自己"
+        if not self.is_member(to_uid, gid):
+            return False, "接任人必须已是本组成员"
+        target = self.user(to_uid)
+        if not target or target["role"] == "admin":
+            return False, "管理员不能兼任组长"
         return self.set_group_leader(gid, to_uid)
 
     def set_group_invite(self, gid: str, enabled: bool) -> tuple[bool, str]:

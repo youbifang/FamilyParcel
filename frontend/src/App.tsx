@@ -662,15 +662,13 @@ export default function App() {
 
   const loadGroupMembers = useCallback(async (gid: string) => {
     if (!gid) return
-    // 不要拿历史默认值（如 default）去请求无权访问的组，否则会产生 403。
-    if (me?.user?.role !== 'admin' && userGroups.length && !userGroups.some(g => g.id === gid)) {
-      setGroupMembers([]); setGroupMembersFor('')
-      return
-    }
+    // 权限由后端 /groups/members 统一校验（非本组成员返回 403）。
+    // 这里不能再拿 userGroups 做前置拦截：刚建组/刚入组时 me 尚未刷新，
+    // userGroups 还是旧数据，会把本组成员的候选错误地清空。
     setGroupMembersFor(gid)
     try { setGroupMembers((await api<{ members: GroupMember[] }>(`/api/v1/groups/members?group_id=${encodeURIComponent(gid)}`)).members || []) }
     catch { setGroupMembers([]); setGroupMembersFor('') }
-  }, [me?.user?.role, userGroups])
+  }, [])
 
   const load = useCallback(async () => {
     if (loadBusyRef.current) return
@@ -1253,8 +1251,10 @@ export default function App() {
   }
 
   async function transferGroup(gid: string) {
+    const to = transferTo.trim().toLowerCase()
+    if (!gid || !to) { notify('请先选择要接任的组员', 'error'); return }
     try {
-      const j: any = await post('/api/v1/groups/transfer', { group_id: gid, to_id: transferTo.trim().toLowerCase() })
+      const j: any = await post('/api/v1/groups/transfer', { group_id: gid, to_id: to })
       notify(j.message || '已转让'); setTransferTo(''); closeForm(); await load(); await loadMembers()
     } catch (e: any) { notify(`失败：${e.message}`) }
   }
@@ -2812,7 +2812,8 @@ export default function App() {
                   </p>
                   <div className="space-y-2">
                     {shown.map(m => (
-                      <div key={m.id} className="surface flex flex-wrap items-center gap-2 p-3 text-xs text-slate-600">
+                      <div key={m.id} className="surface flex flex-wrap items-center gap-2.5 p-3 text-xs text-slate-600">
+                        <Avatar uid={m.id} name={m.username || m.id} size="sm" />
                         <span className="font-medium text-slate-800">{m.username || m.id}</span>
                         <span className="badge bg-slate-100 text-slate-600">{m.id}</span>
                         <span className="badge bg-indigo-50 text-indigo-700">{roleLabel[m.role] || m.role}</span>
@@ -2845,22 +2846,29 @@ export default function App() {
               </form>
             )}
 
-            {formKind === 'transfer' && (
-              <>
-                <p className="text-xs leading-relaxed text-slate-500">转让后你会自动降为普通成员。组内没有其他可接任的成员时不能转让。</p>
-                <Field label="新组长">
-                  <select className="input" value={transferTo} onChange={e => setTransferTo(e.target.value)}>
-                    <option value="">请选择本组成员</option>
-                    {groupMembers.filter(m => m.id !== user?.id && m.role !== 'admin' && !m.disabled)
-                      .map(m => <option key={m.id} value={m.id}>{m.username}（{m.id}）</option>)}
-                  </select>
-                </Field>
-                {groupMembersFor !== (formParams.get('group') || '') && (
-                  <p className="text-xs text-slate-400">正在加载本组成员…</p>
-                )}
-                <button className="btn btn-accent w-full" onClick={() => void transferGroup(formParams.get('group') || '')}>确认转让</button>
-              </>
-            )}
+            {formKind === 'transfer' && (() => {
+              const candidates = groupMembers.filter(m => m.id !== user?.id && m.role !== 'admin' && !m.disabled)
+              const loading = groupMembersFor !== (formParams.get('group') || '')
+              return (
+                <>
+                  <p className="text-xs leading-relaxed text-slate-500">转让后你会自动降为普通成员。组内没有其他可接任的成员时不能转让。</p>
+                  <Field label="新组长">
+                    <select className="input" value={transferTo} onChange={e => setTransferTo(e.target.value)}>
+                      <option value="">请选择本组成员</option>
+                      {candidates.map(m => <option key={m.id} value={m.id}>{m.username}（{m.id}）</option>)}
+                    </select>
+                  </Field>
+                  {loading && <p className="text-xs text-slate-400">正在加载本组成员…</p>}
+                  {!loading && candidates.length === 0 && (
+                    <p className="rounded-xl bg-amber-50 px-3 py-2 text-xs text-amber-800">
+                      本组暂无可接任的成员，无法转让。请先邀请其他成员加入。
+                    </p>
+                  )}
+                  <button className="btn btn-accent w-full" disabled={loading || !transferTo}
+                    onClick={() => void transferGroup(formParams.get('group') || '')}>确认转让</button>
+                </>
+              )
+            })()}
 
             {formKind === 'leave' && (
               <>
