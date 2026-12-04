@@ -1,7 +1,7 @@
 // 登录验证控件：图形验证码 + 滑块拼图。
 // 滑块 UI 来自开源 slider-captcha-js（MIT）核心实现；由于该包的 React 封装不兼容 React 19，
 // 这里只使用它的原生类，自己做一个最小 React 生命周期封装。校验仍在后端完成。
-import { useEffect, useRef } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import SliderCaptcha, { type VerifyParam } from 'slider-captcha-js'
 import 'slider-captcha-js/slider-captcha.css'
 import { post } from '../lib/api'
@@ -39,6 +39,7 @@ function SlidePanel({ slide, onToken, onFail, onRetry }: {
   onRetry: () => void
 }) {
   const rootRef = useRef<HTMLDivElement>(null)
+  const wrapRef = useRef<HTMLDivElement>(null)
   const tokenRef = useRef(onToken)
   const failRef = useRef(onFail)
   const retryRef = useRef(onRetry)
@@ -46,9 +47,29 @@ function SlidePanel({ slide, onToken, onFail, onRetry }: {
   failRef.current = onFail
   retryRef.current = onRetry
 
+  // 滑块库按固定逻辑宽度渲染（默认 320px），小屏时整体等比缩放，
+  // 并把拖动坐标换算回逻辑宽度后再交给后端校验，避免撑破卡片。
+  const baseW = slide.width || 320
+  const baseH = slide.height || 160
+  const [avail, setAvail] = useState<number | null>(null)
+  const scale = avail === null ? 1 : Math.min(1, avail / baseW)
+
+  useLayoutEffect(() => {
+    const el = wrapRef.current
+    if (!el) return
+    const measure = () => {
+      const w = el.clientWidth
+      if (w > 0) setAvail(w)
+    }
+    measure()
+    const ro = new ResizeObserver(measure)
+    ro.observe(el)
+    return () => ro.disconnect()
+  }, [])
+
   useEffect(() => {
     const root = rootRef.current
-    if (!root) return
+    if (!root || avail === null) return
     let instance: SliderCaptcha | undefined
     const setStatus = () => {
       const status = (instance as any)?.status as HTMLElement | undefined
@@ -58,16 +79,22 @@ function SlidePanel({ slide, onToken, onFail, onRetry }: {
     }
     instance = new SliderCaptcha({
       root,
-      width: slide.width || 320,
-      height: slide.height || 160,
+      width: baseW,
+      height: baseH,
       pieceSize: slide.piece_width || 60,
       theme: 'light',
       successText: '验证成功',
       failText: '验证失败，请重试',
       request: async () => ({ bgUrl: slide.bg_url, puzzleUrl: slide.puzzle_url }),
       onVerify: async ({ x, duration, trail }: VerifyParam) => {
+        // 视觉被等比缩小后，clientX 位移也按 scale 缩小；换算回逻辑宽度再交给后端，
+        // 后端答案与轨迹校验仍基于原始 320 宽坐标系。
+        const realX = x / scale
+        const realTrail = Array.isArray(trail)
+          ? trail.map(p => [Number(p[0]) / scale, Number(p[1])])
+          : []
         const res = await post<{ slide_token?: string; slide?: Slide }>('/api/v1/login/slide/verify', {
-          slide_id: slide.id, x, duration, trail,
+          slide_id: slide.id, x: realX, duration, trail: realTrail,
         })
         if (res.slide_token) {
           tokenRef.current(res.slide_token)
@@ -82,9 +109,15 @@ function SlidePanel({ slide, onToken, onFail, onRetry }: {
     })
     setStatus()
     return () => instance?.destroy()
-  }, [slide.id, slide.bg_url, slide.puzzle_url, slide.width, slide.height, slide.piece_width])
+  }, [slide.id, slide.bg_url, slide.puzzle_url, slide.width, slide.height, slide.piece_width, avail, scale, baseW, baseH])
 
-  return <div ref={rootRef} />
+  return (
+    <div ref={wrapRef} className="w-full min-w-0">
+      <div className="mx-auto" style={{ width: avail === null ? baseW : Math.min(avail, baseW), height: (baseH + 52) * scale }}>
+        <div ref={rootRef} style={{ width: baseW, transform: `scale(${scale})`, transformOrigin: 'top left' }} />
+      </div>
+    </div>
+  )
 }
 
 export function LoginVerification({
@@ -106,7 +139,7 @@ export function LoginVerification({
               <img src={captchaSrc} alt="图形验证码" className="h-11 w-[132px] shrink-0 rounded-xl border border-slate-200 object-cover" />
             )}
             <input
-              className="input uppercase"
+              className="input min-w-0 uppercase"
               value={captchaText}
               maxLength={4}
               onChange={e => onCaptchaTextChange(e.target.value)}

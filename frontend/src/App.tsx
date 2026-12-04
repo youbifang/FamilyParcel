@@ -1560,7 +1560,7 @@ export default function App() {
   if (!me?.logged_in) {
     return (
       <div className="flex min-h-dvh items-center justify-center p-4 sm:p-8">
-        <div className="grid w-full max-w-4xl overflow-hidden rounded-[28px] border border-slate-200 bg-white shadow-[0_24px_70px_rgba(19,26,38,.08)] lg:grid-cols-[1.05fr_.95fr]">
+        <div className="grid w-full min-w-0 max-w-4xl overflow-hidden rounded-[28px] border border-slate-200 bg-white shadow-[0_24px_70px_rgba(19,26,38,.08)] lg:grid-cols-[1.05fr_.95fr]">
           <div className="hero hidden flex-col justify-between p-10 lg:flex">
             <div>
               <div className="inline-flex h-11 w-11 items-center justify-center rounded-2xl bg-white/15 ring-1 ring-white/25">
@@ -1575,7 +1575,7 @@ export default function App() {
               <div className="flex items-center gap-2"><Icon name="check" className="h-4 w-4 text-emerald-300" />扫码或 Cookie 都能绑定</div>
             </div>
           </div>
-          <div className="p-7 sm:p-10">
+          <div className="min-w-0 p-5 sm:p-10">
             <div className="flex items-center gap-3 lg:hidden">
               <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-slate-900 text-white"><Icon name="layers" className="h-5 w-5" /></div>
               <div><div className="text-sm font-semibold">取件码 · 家庭聚合</div><div className="text-[11px] text-slate-500">FamilyParcel</div></div>

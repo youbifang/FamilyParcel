@@ -42,6 +42,8 @@ from .location import extract_location, normalize_package
 HERE = Path(__file__).resolve().parent
 VERSION = "4.8.1"
 CHANGELOG = [
+    ("4.8.1", "2026-12-05",
+     "移动端适配：登录滑块固定 320px 宽曾撑破小屏手机卡片，导致输入框/按钮/滑块右侧被裁切；改为按可用宽度等比缩放，并把拖动坐标换算回原始坐标后再交后端校验。覆盖 320~768px 七种机型验证登录页、主界面、弹窗均无横向溢出。"),
     ("4.8.1", "2026-12-04",
      "安全加固：滑块验证码由服务端 Pillow 渲染成 PNG，答案不再明文写在 SVG 的 translate 属性里（此前解码图片即可绕过）；滑块校验增加单题 3 次、单 IP 每分钟 12 次限流；强制首次登录先改默认密码才能调用业务接口；Swagger/OpenAPI 默认关闭（FP_ENABLE_DOCS=1 开启）；补齐 CSP/HSTS/X-Frame-Options 等安全响应头；CORS 校验协议一致性；/health 与匿名 /me 不再暴露数据库路径和组长信息。"),
     ("4.8.1", "2026-12-04",
