@@ -303,6 +303,15 @@ def boolish(v) -> bool:
     return bool(v)
 
 
+def notify_event(event_key: str, uid: str, text: str, title: str) -> None:
+    """按事件给用户发一次个人通知；失败只记日志，不影响主流程。"""
+    try:
+        notify.notify_once(HUB.auth.db, notify.config_with_auth(CFG, HUB.auth),
+                           HUB.auth, event_key, uid, text, title)
+    except Exception as exc:
+        core.log(f"[notify] 事件通知失败 {event_key}/{uid}: {type(exc).__name__}: {exc}")
+
+
 # ---------------------------------------------------------------- 鉴权
 def current_user(request: Request):
     token = request.cookies.get(COOKIE_NAME) or ""
@@ -828,6 +837,21 @@ def manual_package(request: Request, body: dict = Body(default={})):
     success, msg, result = HUB.add_manual_package(
         owner_id=u["id"], owner=u["username"], group_id=gid,
         platform=platform, pickup_code=code, goods=goods, location=location)
+    if success and result:
+        # 群里有人新录入取件码，通知其他成员（每件每人只发一次）。
+        sender = u["username"] or u["id"]
+        group = HUB.auth.db.execute("SELECT name FROM groups WHERE id=?", (gid,)).fetchone()
+        group_name = group["name"] if group else gid
+        place = result.get("location") or "存放点未回传"
+        bits = [code, place]
+        if goods:
+            bits.append(goods)
+        for m in HUB.auth.group_members(gid):
+            if m["id"] == u["id"]:
+                continue
+            notify_event(f"manual:{result['key']}", m["id"],
+                         f"📦 {sender} 在「{group_name}」新增取件码\n" + " · ".join(bits),
+                         "群内新增取件码")
     return ok({"item": result, "message": msg}) if success else fail(500, msg)
 
 
@@ -1132,6 +1156,25 @@ def invite_request(request: Request, body: dict = Body(default={})):
     u = require_user(request)
     req, msg = HUB.auth.request_join(
         body.get("code") or "", u["id"], body.get("group_id") or "")
+    if req:
+        applicant = HUB.auth.user(req["applicant_id"])
+        sponsor = HUB.auth.user(req["sponsor_id"])
+        applicant_name = applicant["username"] if applicant else req["applicant_id"]
+        sponsor_name = sponsor["username"] if sponsor else req["sponsor_id"]
+        group_name = req["group_name"]
+        if req["kind"] == "apply":
+            # 群码申请：群内成员都能在「待我确认」处理。
+            targets = [m["id"] for m in HUB.auth.group_members(req["group_id"])
+                       if m["id"] != req["applicant_id"]]
+            text = f"🙋 {applicant_name} 申请加入「{group_name}」，请在「待我确认」处理"
+            title = "入群申请待确认"
+        else:
+            # 个人码拉人：只有被拉者本人能确认。
+            targets = [req["applicant_id"]]
+            text = f"🙋 {sponsor_name} 邀请你加入「{group_name}」，请在「待我确认」处理"
+            title = "入群邀请待确认"
+        for uid in targets:
+            notify_event(f"joinreq:{req['id']}", uid, text, title)
     return ok({"request": req, "message": msg}) if req else fail(400, msg)
 
 
@@ -1145,14 +1188,31 @@ def join_requests(request: Request):
 def join_request_resolve(request: Request, body: dict = Body(default={})):
     u = require_user(request)
     accept = boolish(body.get("accept"))
-    success, msg = HUB.auth.resolve_join_request(body.get("id"), u["id"], accept)
-    if success and accept:
-        r = HUB.auth.db.execute("SELECT applicant_id FROM join_requests WHERE id=?",
-                                (body.get("id"),)).fetchone()
-        if r:
-            target = HUB.auth.user(r["applicant_id"])
-            if target:
-                ensure_scraper_account(target["id"], target["username"])
+    rid = body.get("id")
+    row = HUB.auth.db.execute("SELECT * FROM join_requests WHERE id=?", (rid,)).fetchone()
+    success, msg = HUB.auth.resolve_join_request(rid, u["id"], accept)
+    if success:
+        applicant = HUB.auth.user(row["applicant_id"]) if row else None
+        applicant_name = applicant["username"] if applicant else (row["applicant_id"] if row else "对方")
+        group = HUB.auth.db.execute("SELECT name FROM groups WHERE id=?",
+                                    (row["group_id"] if row else "",)).fetchone()
+        group_name = group["name"] if group else (row["group_id"] if row else "群组")
+        if accept:
+            if applicant:
+                ensure_scraper_account(applicant["id"], applicant["username"])
+            notify_event(f"joinres:{rid}", row["applicant_id"],
+                         f"✅ 你已加入「{group_name}」，现在可以看到这个家庭的取件码了",
+                         "加入成功")
+            for m in HUB.auth.group_members(row["group_id"]):
+                if m["id"] == row["applicant_id"]:
+                    continue
+                notify_event(f"joinnew:{rid}", m["id"],
+                             f"👋 {applicant_name} 已加入「{group_name}」",
+                             "新成员加入")
+        else:
+            notify_event(f"joinres:{rid}", row["applicant_id"],
+                         f"你加入「{group_name}」的申请未通过，如有疑问请联系群里的人",
+                         "入群申请结果")
     return ok({"message": msg}) if success else fail(400, msg)
 
 
@@ -1254,22 +1314,18 @@ def add_note(request: Request, body: dict = Body(default={})):
         return fail(403, "只能在本组留言")
     to_id = (body.get("to_id") or "").strip().lower()
     note_text = (body.get("text") or "").strip()
-    success, msg = HUB.auth.add_note(gid, u["id"], to_id, note_text)
+    success, msg, note_id = HUB.auth.add_note(gid, u["id"], to_id, note_text)
     if success:
-        # 留言推送：指定接收人只通知他，否则通知组内其他成员；按各自配置的通知渠道发送。
+        # 留言推送：指定接收人只通知他，否则通知组内其他成员；每条留言每人只发一次。
         recipients = ([to_id] if to_id else
                       [m["id"] for m in HUB.auth.group_members(gid)])
         recipients = [rid for rid in recipients if rid and rid != u["id"]]
         if recipients and note_text:
-            cfg = notify.config_with_auth(CFG, HUB.auth)
             sender = u["username"] or u["id"]
             digest = note_text[:120] + ("…" if len(note_text) > 120 else "")
+            event = f"note:{note_id or (gid + ':' + sender + ':' + digest)}"
             for rid in recipients:
-                try:
-                    notify.notify_user(cfg, HUB.auth, rid,
-                                       f"💬 {sender} 留言：{digest}", title="家庭留言")
-                except Exception as exc:
-                    core.log(f"[notify] 留言通知 {rid} 失败: {type(exc).__name__}: {exc}")
+                notify_event(event, rid, f"💬 {sender} 留言：{digest}", "家庭留言")
     return ok({"message": msg}) if success else fail(400, msg)
 
 

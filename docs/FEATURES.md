@@ -1,11 +1,12 @@
 # Features (English)
 
-This page describes the full capabilities of FamilyParcel 4.7.4. Roles: **Admin** (global), **Leader** (per group), **Member** (personal).
+This page describes the full capabilities of FamilyParcel 4.7.6. Roles: **Admin** (global), **Leader** (per group), **Member** (personal).
 
 ## 1. Pickup board
 
 - **Multi-platform aggregation**: waiting parcels from Taobao, Pinduoduo and JD merged into one list, deduplicated by `hub_key` so the same parcel never shows twice.
-- **State machine**: in transit → out for delivery → arrived → picked / rejected / archived. A manual "picked" mark can be undone; once undone the platform won't flip it back and no further push is sent.
+- **State machine**: in transit → out for delivery → arrived → picked / rejected / archived. A manual "picked" mark requires confirmation and can be undone; once undone the platform won't flip it back and no further push is sent.
+- **Unread badges**: new arrivals, new archived parcels, pending join requests and unread notes are surfaced in the navigation and a top banner; opening the section marks it seen. The red overdue badge stays until the parcel is marked picked.
 - **Freshness**: shows last update time; stale entries are flagged.
 - **Storage-location detection**: recognizes Cainiao Station, Cainiao Guoguo, TD Express, supermarkets, convenience stores, pickup points, collection points, self-pickup points, lockers, guard desks, etc. from logistics text, shown on the board and in notifications; can be corrected manually.
 - **Search & pagination**: by pickup code, status, item name, platform or storage location.
@@ -58,7 +59,8 @@ This page describes the full capabilities of FamilyParcel 4.7.4. Roles: **Admin*
 - **Six channels**: Bark, Email (SMTP), Telegram bot, WeCom bot, DingTalk bot, custom Webhook;
 - **Per-user config**: each person uses their own channels and targets; notifications follow the recipient's preferences; one failing channel doesn't affect others;
 - **Per-channel tests**: send a test from personal settings or the admin panel;
-- **Three triggers**: instant new-arrival alert, daily pending summary, pickup-timeout reminder — all include the storage location;
+- **Event triggers**: new parcel detected, a group member adding a pickup code, family notes, pending/approved/rejected join requests, new member joined, pickup completed and overdue reminders — each member receives them through their own configured channels; the daily pending summary remains unchanged;
+- **Once per event**: the same event is sent only once per user; a no-code arrival and its later code update count as one parcel. Dedupe records are stored in the database and survive restarts;
 - **Quiet hours**: mute mobile push during a configurable window and summarize afterwards;
 - **Admin SMTP settings** with test.
 

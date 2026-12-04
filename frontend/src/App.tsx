@@ -9,6 +9,8 @@ import type {
 } from './types'
 
 type Tab = 'pending' | 'picked' | 'groups' | 'notes' | 'accounts' | 'me'
+type SeenKey = 'pending' | 'picked' | 'groups'
+type SeenMarks = Partial<Record<SeenKey, number>>
 type QrState = { account: string; platform: string; state: string; message: string; url: string; secure: boolean; ts: number; assist?: boolean }
 type FormKind = 'cookie' | 'join' | 'invite' | 'personal-invite' | 'requests' | 'create-group' | 'message' | 'settings' | 'notify' | 'profile' | 'member' | 'transfer' | 'leave' | 'delete' | 'unbind' | 'manual' | 'location'
 type NotifyChannel = 'bark' | 'email' | 'telegram' | 'wecom' | 'dingtalk' | 'webhook'
@@ -29,6 +31,37 @@ const manualPlatforms = [
   // { id: 'kuaishou', name: '快手' }, { id: 'douyin', name: '抖音' },
   // { id: 'dewu', name: '得物' },
 ]
+const SEEN_STORAGE_PREFIX = 'familyparcel:seen:'
+
+function seenStorageKey(uid?: string) {
+  return `${SEEN_STORAGE_PREFIX}${uid || 'anon'}`
+}
+
+function readSeenMarks(uid?: string): SeenMarks {
+  // 首次访问用当前时间兜底，避免把历史数据全部误标成「新消息」。
+  const base: SeenMarks = { pending: Date.now(), picked: Date.now(), groups: Date.now() }
+  try {
+    const raw = localStorage.getItem(seenStorageKey(uid))
+    if (!raw) return base
+    const parsed = JSON.parse(raw) as SeenMarks
+    const merged: SeenMarks = { ...base }
+    ;(['pending', 'picked', 'groups'] as SeenKey[]).forEach(key => {
+      const value = Number(parsed?.[key])
+      if (Number.isFinite(value) && value > 0) merged[key] = value
+    })
+    return merged
+  } catch { return base }
+}
+
+function writeSeenMarks(uid: string | undefined, marks: SeenMarks) {
+  try { localStorage.setItem(seenStorageKey(uid), JSON.stringify(marks)) } catch { /* 隐私模式下忽略 */ }
+}
+
+function itemTime(value?: string | null) {
+  const t = Date.parse(value || '')
+  return Number.isFinite(t) ? t : 0
+}
+
 const notifyChannels: { id: NotifyChannel; label: string; hint: string; placeholder: string }[] = [
   { id: 'bark', label: 'Bark', hint: 'iOS 推送，填设备 Key 即可；自建服务填服务地址加 Key，不要在地址里写 title/body', placeholder: '设备 Key 或 https://bark.example.com/设备Key' },
   { id: 'email', label: '邮箱', hint: '需要管理员先在后台配置 SMTP', placeholder: 'name@example.com' },
@@ -100,6 +133,20 @@ function EmptyState({ icon, title, hint }: { icon: 'box' | 'check' | 'link' | 'u
       <p className="mt-4 text-sm font-medium text-slate-800">{title}</p>
       <p className="mt-1 max-w-sm text-xs leading-relaxed text-slate-500">{hint}</p>
     </div>
+  )
+}
+
+function AlertDot({ count, tone = 'indigo', title }: {
+  count: number; tone?: 'rose' | 'indigo'; title: string
+}) {
+  if (!count) return null
+  return (
+    <span title={title} aria-label={title}
+      className={`inline-flex h-4 min-w-4 shrink-0 items-center justify-center rounded-full px-1 text-[10px] font-semibold leading-none text-white shadow-sm ${
+        tone === 'rose' ? 'bg-rose-500 ring-1 ring-rose-200' : 'bg-indigo-500 ring-1 ring-indigo-200'
+      }`}>
+      {count > 99 ? '99+' : count}
+    </span>
   )
 }
 
@@ -305,8 +352,8 @@ function Switch({ label, checked, onChange, disabled = false }: {
 
 function PackageCard({ item, onPick, onUnpick, onFollow, onHide, onLocation, canHide, groupName }: {
   item: Parcel
-  onPick: (key: string) => void
-  onUnpick: (key: string) => void
+  onPick: (item: Parcel) => void
+  onUnpick: (item: Parcel) => void
   onFollow: (key: string) => void
   onHide: (key: string, hidden: boolean) => void
   onLocation: (item: Parcel) => void
@@ -343,9 +390,9 @@ function PackageCard({ item, onPick, onUnpick, onFollow, onHide, onLocation, can
         </div>
         <div className="flex w-full flex-wrap gap-2 sm:w-auto">
           {picked ? (
-            <button className="btn py-1.5 text-xs" onClick={() => onUnpick(item.hub_key)}><Icon name="undo" className="h-3.5 w-3.5" />撤销</button>
+            <button className="btn py-1.5 text-xs" onClick={() => onUnpick(item)}><Icon name="undo" className="h-3.5 w-3.5" />撤销</button>
           ) : (
-            <button className="btn btn-accent py-1.5 text-xs" onClick={() => onPick(item.hub_key)}><Icon name="check" className="h-3.5 w-3.5" />标记已取</button>
+            <button className="btn btn-accent py-1.5 text-xs" onClick={() => onPick(item)}><Icon name="check" className="h-3.5 w-3.5" />标记已取</button>
           )}
           {item.pick_override === 'arrived' && (
             <button className="btn py-1.5 text-xs" onClick={() => onFollow(item.hub_key)}>恢复跟随</button>
@@ -436,6 +483,7 @@ export default function App() {
   const [userGroups, setUserGroups] = useState<UserGroup[]>([])
   const [invites, setInvites] = useState<Invite[]>([])
   const [joinRequests, setJoinRequests] = useState<JoinRequests>({ incoming: [], outgoing: [] })
+  const [seenMarks, setSeenMarks] = useState<SeenMarks>(() => readSeenMarks())
   const [pullGroup, setPullGroup] = useState('')
   const [newGroupId, setNewGroupId] = useState('')
   const [newGroupName, setNewGroupName] = useState('')
@@ -479,6 +527,13 @@ export default function App() {
     setToast({ id: ++toastSeq.current, text: msg, kind: resolved })
     if (toastTimer.current) window.clearTimeout(toastTimer.current)
     toastTimer.current = window.setTimeout(() => setToast(null), duration)
+  }, [])
+
+  const markSeen = useCallback((key: SeenKey) => {
+    setSeenMarks(prev => {
+      if (prev[key] && Date.now() - prev[key]! < 1000) return prev
+      return { ...prev, [key]: Date.now() }
+    })
   }, [])
 
   const loadChallenge = useCallback(async () => {
@@ -618,6 +673,10 @@ export default function App() {
     try {
       const m = await api<Me>('/api/v1/me')
       setMe(m)
+      if (m.user?.id) setSeenMarks(prev => {
+        const next = readSeenMarks(m.user?.id)
+        return JSON.stringify(prev) === JSON.stringify(next) ? prev : next
+      })
       if (!m.logged_in) {
         setItems([]); setAccounts([]); scopeRef.current = ''
         if (!challengeLoadedRef.current) void loadChallenge()
@@ -744,7 +803,7 @@ export default function App() {
     setFormHash(location.hash)
     if (kind === 'invite' || kind === 'personal-invite') void loadInvites()
     if (kind === 'invite' && params?.group) setInviteGroup(params.group)
-    if (kind === 'requests') void loadJoinRequests()
+    if (kind === 'requests') { void loadJoinRequests(); markSeen('groups') }
     if (kind === 'create-group') { setNewGroupId(''); setNewGroupName('') }
     if (kind === 'join' && userGroups.length === 1) setPullGroup(userGroups[0].id)
     if (kind === 'message') {
@@ -870,7 +929,20 @@ export default function App() {
     catch (e: any) { notify(`操作失败：${e.message}`, 'error') }
   }
 
+  function pickPackage(item: Parcel) {
+    const code = item.pickup_code || '（无取件码）'
+    if (!window.confirm(`确认已取件？\n取件码：${code}\n确认后该包裹会移到「已取件」，仍可撤销。`)) return
+    void packageAction('/api/v1/pick_key', item.hub_key)
+  }
+
+  function unpickPackage(item: Parcel) {
+    const code = item.pickup_code || '（无取件码）'
+    if (!window.confirm(`撤销「已取件」？\n取件码：${code}\n该包裹会回到「待取件」，超时角标可能重新出现。`)) return
+    void packageAction('/api/v1/unpick', item.hub_key)
+  }
+
   async function toggleHidden(key: string, hidden: boolean) {
+    if (hidden && !window.confirm('设为私密后，群成员将看不到这一件取件码。确认继续？')) return
     const prev = items
     setItems(list => list.map(i => i.hub_key === key ? { ...i, hidden } : i))
     notify(hidden ? '已设为私密，群成员看不到这一件' : '已恢复群内共享')
@@ -965,6 +1037,7 @@ export default function App() {
   }
 
   async function rebind(account: string, platform: string) {
+    if (!window.confirm(`换绑 ${platformName(platform)} · ${account}？\n当前登录态会先解除，再重新扫码；历史取件记录保留。`)) return
     setBusy(true)
     try {
       const j: any = await post('/api/v1/unbind', { account, platform })
@@ -1037,6 +1110,8 @@ export default function App() {
 
   async function createInvite(kind: 'group' | 'personal', gid: string) {
     if (kind === 'group' && !gid) { notify('请先选择家庭组', 'error'); return }
+    const exists = invites.some(inv => inv.kind === kind && (kind === 'personal' || inv.group_id === gid))
+    if (exists && !window.confirm('已有一个有效邀请码，重新生成会让旧码立即失效。确认继续？')) return
     try {
       const j: any = await post('/api/v1/invite/create', { kind, group_id: gid })
       notify(`邀请码已生成：${j.invite?.code || ''}`)
@@ -1055,6 +1130,8 @@ export default function App() {
   }
 
   async function resolveRequest(req: JoinRequest, accept: boolean) {
+    const action = accept ? '同意' : '拒绝'
+    if (!window.confirm(`${action}这条入群申请？\n${req.text}\n确认后将${accept ? '立即加入对应群组' : '关闭该申请'}。`)) return
     try {
       const j: any = await post('/api/v1/join-request/resolve', { id: req.id, accept })
       notify(j.message || (accept ? '已同意' : '已拒绝'))
@@ -1074,6 +1151,11 @@ export default function App() {
   }
 
   async function toggleShare(gid: string, enabled: boolean): Promise<boolean> {
+    const name = userGroups.find(g => g.id === gid)?.name || gid
+    const hint = enabled
+      ? `确认开启「${name}」的取件码共享？本组成员的取件码会显示在共享看板。`
+      : `确认关闭「${name}」的取件码共享？关闭后你的取件码不再出现在该组看板。`
+    if (!window.confirm(hint)) return false
     setUserGroups(prev => prev.map(g => g.id === gid ? { ...g, share_enabled: enabled } : g))
     try {
       await post('/api/v1/groups/share', { group_id: gid, enabled })
@@ -1169,6 +1251,8 @@ export default function App() {
   }
 
   async function removeNotifyChannel(k: NotifyChannel) {
+    const label = notifyChannels.find(c => c.id === k)?.label || k
+    if (!window.confirm(`移除「${label}」通知方式？之后需要重新填写目标才能再启用。`)) return
     const next = { ...notifyPrefs, [k]: { enabled: false, target: '' } }
     setNotifyPrefs(next)
     try {
@@ -1203,6 +1287,10 @@ export default function App() {
   }
 
   const user = me?.user as User | undefined
+  useEffect(() => {
+    if (user?.id) writeSeenMarks(user.id, seenMarks)
+  }, [seenMarks, user?.id])
+
   const isAdmin = user?.role === 'admin'
   const isLeader = !!me?.can_manage_members
   const writeGroups = isAdmin ? (me?.groups || []) : userGroups
@@ -1252,6 +1340,24 @@ export default function App() {
   const greeting = hour < 6 ? '夜深了' : hour < 12 ? '早上好' : hour < 14 ? '中午好' : hour < 18 ? '下午好' : '晚上好'
   const today = new Date().toLocaleDateString('zh-CN', { month: 'long', day: 'numeric', weekday: 'long' })
   const overdueCount = pending.filter(p => p.freshness === 'overdue').length
+  const pendingNewCount = pending.filter(p => itemTime(p.arrived_at || p.first_seen) > (seenMarks.pending || 0)).length
+  const pickedNewCount = picked.filter(p => itemTime(p.picked_at) > (seenMarks.picked || 0)).length
+  const incomingNewCount = joinRequests.incoming.filter(r => itemTime(r.created_at) > (seenMarks.groups || 0)).length
+
+  // 当前正停留的栏目视为「已看过」；超时未取的红色角标不受影响，直到标记已取件。
+  useEffect(() => {
+    if (!me?.logged_in) return
+    if (tab === 'pending' && pendingNewCount) markSeen('pending')
+    if (tab === 'picked' && pickedNewCount) markSeen('picked')
+    if (tab === 'groups' && incomingNewCount) markSeen('groups')
+  }, [tab, pendingNewCount, pickedNewCount, incomingNewCount, me?.logged_in, markSeen])
+
+  function switchTab(next: Tab) {
+    setTab(next)
+    if (next === 'pending') markSeen('pending')
+    if (next === 'picked') markSeen('picked')
+    if (next === 'groups') markSeen('groups')
+  }
 
   const tabs: { id: Tab; label: string; icon: 'box' | 'check' | 'users' | 'message' | 'link' | 'user'; count?: number }[] = [
     { id: 'pending', label: '待取件', icon: 'box', count: pendingFiltered.length },
@@ -1402,22 +1508,66 @@ export default function App() {
               { label: '超时未取', value: overdueCount, note: '已提醒' },
               { label: '我的群组', value: userGroups.length, note: '可加入多个' },
               { label: '平台账号', value: visibleAccounts.length, note: '绑定入口' },
-            ].map(s => (
-              <div key={s.label} className="stat-card p-3 sm:p-4">
+            ].map(s => {
+              const clickable = s.label === '待取件' || s.label === '超时未取'
+              const content = <>
                 <div className="num text-2xl font-semibold text-white sm:text-[28px]">{s.value}</div>
                 <div className="mt-1 text-[11px] text-white/75">{s.label}</div>
                 <div className="mt-0.5 hidden text-[10px] text-white/40 sm:block">{s.note}</div>
-              </div>
-            ))}
+              </>
+              return clickable
+                ? <button key={s.label} className="stat-card p-3 text-left transition hover:brightness-110 sm:p-4" title="点击查看待取件" onClick={() => switchTab('pending')}>
+                    {content}
+                    {s.label === '超时未取' && s.value > 0 && <span className="absolute right-2 top-2 h-2.5 w-2.5 rounded-full bg-rose-400 ring-2 ring-white/60" />}
+                  </button>
+                : <div key={s.label} className="stat-card p-3 sm:p-4">{content}</div>
+            })}
           </div>
         </section>
 
+        {(overdueCount > 0 || pendingNewCount > 0 || pickedNewCount > 0 || incomingNewCount > 0 || unreadNotes > 0) && (
+          <div className="mt-4 flex flex-wrap items-center gap-2 rounded-2xl border border-amber-200 bg-amber-50/80 px-4 py-3 text-xs text-amber-900">
+            <Icon name="bell" className="h-4 w-4 shrink-0" />
+            <span className="font-medium">有新动态：</span>
+            {overdueCount > 0 && (
+              <button className="rounded-full bg-rose-500 px-2 py-0.5 font-semibold text-white" onClick={() => switchTab('pending')}>
+                {overdueCount} 件超时未取，去取件
+              </button>
+            )}
+            {overdueCount === 0 && pendingNewCount > 0 && (
+              <button className="rounded-full bg-indigo-500 px-2 py-0.5 font-semibold text-white" onClick={() => switchTab('pending')}>
+                {pendingNewCount} 件新到包裹
+              </button>
+            )}
+            {pickedNewCount > 0 && (
+              <button className="rounded-full bg-indigo-500 px-2 py-0.5 font-semibold text-white" onClick={() => switchTab('picked')}>
+                {pickedNewCount} 件新归档
+              </button>
+            )}
+            {incomingNewCount > 0 && (
+              <button className="rounded-full bg-indigo-500 px-2 py-0.5 font-semibold text-white"
+                onClick={() => { switchTab('groups'); openForm('requests') }}>
+                {incomingNewCount} 条待我确认
+              </button>
+            )}
+            {unreadNotes > 0 && (
+              <button className="rounded-full bg-indigo-500 px-2 py-0.5 font-semibold text-white" onClick={() => switchTab('notes')}>
+                {unreadNotes} 条未读留言
+              </button>
+            )}
+          </div>
+        )}
+
         <nav className="mt-5 hidden gap-1 rounded-2xl border border-slate-200/70 bg-white p-1.5 sm:flex">
           {tabs.map(t => (
-            <button key={t.id} onClick={() => setTab(t.id)}
+            <button key={t.id} onClick={() => switchTab(t.id)}
               className={`tab-btn flex-1 ${tab === t.id ? 'tab-btn-active' : ''}`}>
               <Icon name={t.icon} className="h-4 w-4" />{t.label}
               {t.count !== undefined && <span className={`rounded-full px-1.5 py-0.5 text-[10px] ${tab === t.id ? 'bg-white/20' : 'bg-slate-100'}`}>{t.count}</span>}
+              {t.id === 'pending' && <AlertDot count={overdueCount} tone="rose" title="超时未取，取件后角标消失" />}
+              {t.id === 'pending' && <AlertDot count={pendingNewCount} title="新到包裹" />}
+              {t.id === 'picked' && <AlertDot count={pickedNewCount} title="新归档包裹" />}
+              {t.id === 'groups' && <AlertDot count={incomingNewCount} title="待我确认的入群申请" />}
             </button>
           ))}
         </nav>
@@ -1453,8 +1603,8 @@ export default function App() {
                     canHide={!!user && (isAdmin || i.owner_id === user.id)}
                     onHide={(k, v) => void toggleHidden(k, v)}
                     onLocation={i => openForm('location', { key: i.hub_key, place: i.location || i.station || '' })}
-                    onPick={k => void packageAction('/api/v1/pick_key', k, '确认已取走这一件？')}
-                    onUnpick={k => void packageAction('/api/v1/unpick', k)}
+                    onPick={pickPackage}
+                    onUnpick={unpickPackage}
                     onFollow={k => void packageAction('/api/v1/pick_follow', k)} />)}
                   <Pager page={pendingPageSafe} total={pendingFiltered.length} onChange={setPendingPage} /></>}
             </div>
@@ -1470,8 +1620,8 @@ export default function App() {
                     canHide={!!user && (isAdmin || i.owner_id === user.id)}
                     onHide={(k, v) => void toggleHidden(k, v)}
                     onLocation={i => openForm('location', { key: i.hub_key, place: i.location || i.station || '' })}
-                    onPick={k => void packageAction('/api/v1/pick_key', k)}
-                    onUnpick={k => void packageAction('/api/v1/unpick', k, '撤销「已取」，放回未取件？')}
+                    onPick={pickPackage}
+                    onUnpick={unpickPackage}
                     onFollow={k => void packageAction('/api/v1/pick_follow', k)} />)}
                   <Pager page={pickedPageSafe} total={pickedFiltered.length} onChange={setPickedPage} /></>}
             </div>
@@ -1491,7 +1641,8 @@ export default function App() {
                       <Icon name="plus" className="h-3.5 w-3.5" />创建群组
                     </button>
                     <button className="btn py-1.5 text-xs" onClick={() => openForm('requests')}>
-                      <Icon name="ticket" className="h-3.5 w-3.5" />待我确认{joinRequests.incoming.length > 0 ? ` (${joinRequests.incoming.length})` : ''}
+                      <Icon name="ticket" className="h-3.5 w-3.5" />待我确认
+                      {joinRequests.incoming.length > 0 && <AlertDot count={joinRequests.incoming.length} tone={incomingNewCount > 0 ? 'rose' : 'indigo'} title="待我确认的入群申请" />}
                     </button>
                     <button className="btn btn-accent py-1.5 text-xs" onClick={() => openForm('join')}>
                       <Icon name="plus" className="h-3.5 w-3.5" />凭邀请码入组
@@ -1887,7 +2038,8 @@ export default function App() {
                 <h2 className="text-sm font-semibold text-slate-900">快捷操作</h2>
                 <div className="mt-4 space-y-2">
                   <button className="surface flex w-full items-center gap-3 p-3 text-left text-sm text-slate-700" onClick={() => openForm('requests')}>
-                    <Icon name="ticket" className="h-4 w-4 text-indigo-600" />待我确认的入群申请{joinRequests.incoming.length > 0 ? ` (${joinRequests.incoming.length})` : ''}
+                    <Icon name="ticket" className="h-4 w-4 text-indigo-600" />待我确认的入群申请
+                    {joinRequests.incoming.length > 0 && <AlertDot count={joinRequests.incoming.length} tone={incomingNewCount > 0 ? 'rose' : 'indigo'} title="待我确认的入群申请" />}
                   </button>
                   <button className="surface flex w-full items-center gap-3 p-3 text-left text-sm text-slate-700" onClick={() => openForm('join')}>
                     <Icon name="ticket" className="h-4 w-4 text-indigo-600" />用邀请码申请加入群组
@@ -1895,11 +2047,13 @@ export default function App() {
                   <button className="surface flex w-full items-center gap-3 p-3 text-left text-sm text-slate-700" onClick={() => openForm('create-group')}>
                     <Icon name="plus" className="h-4 w-4 text-indigo-600" />创建自己的群组
                   </button>
-                  <button className="surface flex w-full items-center gap-3 p-3 text-left text-sm text-slate-700" onClick={() => setTab('groups')}>
+                  <button className="surface flex w-full items-center gap-3 p-3 text-left text-sm text-slate-700" onClick={() => switchTab('groups')}>
                     <Icon name="users" className="h-4 w-4 text-indigo-600" />管理我的群组与共享设置
+                    {incomingNewCount > 0 && <AlertDot count={incomingNewCount} title="待我确认的入群申请" />}
                   </button>
-                  <button className="surface flex w-full items-center gap-3 p-3 text-left text-sm text-slate-700" onClick={() => setTab('notes')}>
+                  <button className="surface flex w-full items-center gap-3 p-3 text-left text-sm text-slate-700" onClick={() => switchTab('notes')}>
                     <Icon name="message" className="h-4 w-4 text-indigo-600" />查看组内留言
+                    {unreadNotes > 0 && <AlertDot count={unreadNotes} title="未读留言" />}
                   </button>
                 </div>
                 {(!canEditPw || !canEditName) && <p className="mt-5 text-xs text-slate-500">部分修改项由管理员控制开放。</p>}
@@ -1949,13 +2103,23 @@ export default function App() {
       {/* 手机底部导航 */}
       <nav className="fixed bottom-0 left-0 right-0 z-40 border-t border-slate-200 bg-white/95 pb-[env(safe-area-inset-bottom)] backdrop-blur-xl sm:hidden">
         <div className="grid" style={{ gridTemplateColumns: `repeat(${tabs.length}, minmax(0, 1fr))` }}>
-          {tabs.map(t => (
-            <button key={t.id} onClick={() => setTab(t.id)}
-              className={`flex flex-col items-center gap-1 py-2.5 text-[10px] ${tab === t.id ? 'text-indigo-600' : 'text-slate-400'}`}>
-              <Icon name={t.icon} className="h-5 w-5" />
-              <span>{t.label}</span>
-            </button>
-          ))}
+          {tabs.map(t => {
+            const alert = (t.id === 'pending' && (overdueCount > 0 || pendingNewCount > 0))
+              || (t.id === 'picked' && pickedNewCount > 0)
+              || (t.id === 'groups' && incomingNewCount > 0)
+              || (t.id === 'notes' && unreadNotes > 0)
+            const urgent = t.id === 'pending' && overdueCount > 0
+            return (
+              <button key={t.id} onClick={() => switchTab(t.id)}
+                className={`flex flex-col items-center gap-1 py-2.5 text-[10px] ${tab === t.id ? 'text-indigo-600' : 'text-slate-400'}`}>
+                <span className="relative">
+                  <Icon name={t.icon} className="h-5 w-5" />
+                  {alert && <span className={`absolute -right-1 -top-0.5 h-2.5 w-2.5 rounded-full ring-2 ring-white ${urgent ? 'bg-rose-500' : 'bg-indigo-500'}`} />}
+                </span>
+                <span>{t.label}</span>
+              </button>
+            )
+          })}
         </div>
       </nav>
 

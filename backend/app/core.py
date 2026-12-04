@@ -40,8 +40,14 @@ from . import db as db_mod
 from .location import extract_location, normalize_package
 
 HERE = Path(__file__).resolve().parent
-VERSION = "4.7.4"
+VERSION = "4.7.6"
 CHANGELOG = [
+    ("4.7.6", "2026-12-04",
+     "个人通知渠道覆盖更多事件并统一去重：采集到新快递、群成员新录入取件码、留言、入群申请待确认、申请通过/拒绝、新成员加入、取件完成、超时未取都会按用户配置发送；"
+     "同一事件同一用户只通知一次（无码到件与补出码也只算一件），重启后仍不会重复推送。"),
+    ("4.7.5", "2026-12-04",
+     "前台新增未读角标与动态提醒：新到包裹、新归档、待确认入群申请、未读留言都会在导航和页面顶部提示，点进对应栏目即视为已看；"
+     "超时未取的红色角标会一直保留到包裹被标记为已取件；标记已取、撤销已取、关闭取件共享、设为私密、换绑账号、重新生成邀请码、处理入群申请、移除通知方式等均增加二次确认。"),
     ("4.7.4", "2026-12-04",
      "邀请体系改为双向确认：个人邀请码无需先入组即可生成，任何人都能生成并用于被群方拉入；"
      "凭群邀请码提交申请后由群方确认放行，凭个人邀请码拉人后由被拉者本人确认加入，两侧都可在「待我确认」处理；"
@@ -584,7 +590,7 @@ class Hub:
                 if code:
                     self.db.execute("UPDATE packages SET notified_arrived=1 WHERE hub_key=?", (key,))
                 return {"type": "arrived" if code else "arrived_nocode", "key": key,
-                        "code": code, "owner": owner,
+                        "code": code, "owner": owner, "owner_id": owner_id,
                         "station": p.get("station"), "location": p.get("location"),
                         "goods": p.get("goods"),
                         "courier": p.get("courier"), "tracking": p.get("tracking"),
@@ -640,6 +646,7 @@ class Hub:
         if status == ARRIVED and code and not row["notified_arrived"]:
             self.db.execute("UPDATE packages SET notified_arrived=1 WHERE hub_key=?", (key,))
             return {"type": "arrived", "key": key, "code": code, "owner": owner,
+                    "owner_id": owner_id or row["owner_id"],
                     "station": p.get("station") or row["station"],
                     "location": p.get("location") or row.get("location") or row["station"],
                     "goods": p.get("goods") or row["goods"],
@@ -652,7 +659,8 @@ class Hub:
                             "WHERE hub_key=?", (now_iso(), key))
             if p.get("manual_pick"):
                 return {"type": "picked", "key": key, "code": code or row["pickup_code"],
-                        "tracking": p.get("tracking") or row["tracking"], "owner": owner}
+                        "tracking": p.get("tracking") or row["tracking"], "owner": owner,
+                        "owner_id": owner_id or row["owner_id"]}
             self._queue_picked({
                 "key": key,
                 "code": code or row["pickup_code"] or "",
@@ -814,7 +822,8 @@ class Hub:
             self.db.commit()
         summary = self.stats()
         ev = {"type": "picked", "key": row["hub_key"], "code": code,
-              "tracking": row["tracking"], "owner": row["owner"]}
+              "tracking": row["tracking"], "owner": row["owner"],
+              "owner_id": row["owner_id"]}
         self._notify_events([ev], summary)
         return ev
 
@@ -958,7 +967,8 @@ class Hub:
         summary = self.stats()
         log(f"[manual-pick] {key} 取件码={row['pickup_code'] or '—'} 由 Web 端标记已取")
         ev = {"type": "picked", "key": key, "code": row["pickup_code"],
-              "tracking": row["tracking"], "owner": row["owner"]}
+              "tracking": row["tracking"], "owner": row["owner"],
+              "owner_id": row["owner_id"]}
         self._notify_events([ev], summary)
         return ev
 
@@ -1231,6 +1241,27 @@ class Hub:
                 lines.append("「待出码」= 驿站还没把取件码回传，出码后会再提醒")
             push(self.cfg, "\n".join(lines), title="新到件")
 
+            # 个人通知渠道：每件只发一次。无码到件和后来补出码共用
+            # arrive:<hub_key> 这个事件键，后一次不会重复打扰用户。
+            from . import notify
+            live_cfg = notify.config_with_auth(self.cfg, self.auth)
+            for e in arrived:
+                uid = e.get("owner_id")
+                if not uid or not self.auth.user(uid):
+                    continue
+                place = e.get("location") or e.get("station") or "存放点未回传"
+                code = pickup_label(e.get("code"), e.get("tracking"), no_code_text="待出码")
+                bits = [code, place]
+                if e.get("goods"):
+                    bits.append(str(e["goods"]))
+                try:
+                    notify.notify_once(self.db, live_cfg, self.auth,
+                                       f"arrive:{e['key']}", uid,
+                                       "📦 新到 1 件\n" + " · ".join(bits),
+                                       title="新到件提醒")
+                except Exception as exc:
+                    log(f"[notify] 到件通知 {uid}/{e['key']} 失败: {type(exc).__name__}: {exc}")
+
         if picked:
             lines = ["✅ 已取"]
             for e in picked:
@@ -1238,6 +1269,21 @@ class Hub:
                              f"（{e.get('owner')}）")
             lines.append(f"还剩 {summary.get('arrived', 0)} 件未取")
             push(self.cfg, "\n".join(lines), title="取件完成")
+
+            from . import notify
+            live_cfg = notify.config_with_auth(self.cfg, self.auth)
+            for e in picked:
+                uid = e.get("owner_id")
+                if not uid or not self.auth.user(uid):
+                    continue
+                label = pickup_label(e.get("code"), e.get("tracking"))
+                try:
+                    notify.notify_once(self.db, live_cfg, self.auth,
+                                       f"picked:{e['key']}", uid,
+                                       f"✅ 已取：{label}\n还剩 {summary.get('arrived', 0)} 件未取",
+                                       title="取件完成")
+                except Exception as exc:
+                    log(f"[notify] 取件通知 {uid}/{e['key']} 失败: {type(exc).__name__}: {exc}")
 
     def daily_summary(self) -> None:
         # 汇总也发到群里，同样排除私密件。

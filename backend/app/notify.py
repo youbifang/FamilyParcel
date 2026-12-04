@@ -274,6 +274,32 @@ def notify_user(cfg: dict, auth, uid: str, text: str, title: str = "",
     return result
 
 
+def notify_once(db, cfg: dict, auth, event_key: str, uid: str,
+                text: str, title: str = "", *, overdue_only: bool = False) -> bool:
+    """同一事件 + 同一用户只推送一次，用 meta 表记录，重启后也不会重复。
+
+    event_key 由调用方保证唯一（例如 note:<id>、arrive:<hub_key>、join:<req_id>）。
+    已处理过直接返回 False；发送失败也记账，避免后续轮询反复重试同一件事。
+    """
+    mark = f"notify:{event_key}:{uid}"
+    try:
+        if db.execute("SELECT 1 FROM meta WHERE k=?", (mark,)).fetchone():
+            return False
+    except Exception:
+        # 极老的数据库可能没有 meta 表：仍发送，只是无法去重。
+        pass
+    try:
+        notify_user(cfg, auth, uid, text, title, overdue_only=overdue_only)
+    finally:
+        try:
+            db.execute("INSERT OR REPLACE INTO meta(k,v) VALUES(?,?)",
+                       (mark, core.now_iso()))
+            db.commit()
+        except Exception as exc:
+            core.log(f"[notify] 事件去重记录失败 {mark}: {exc}")
+    return True
+
+
 # ---------------------------------------------------------------- 配置测试
 SETTING_KEYS = ("smtp_host", "smtp_port", "smtp_user", "smtp_pass", "smtp_from", "overdue_hours")
 

@@ -879,7 +879,7 @@ class Auth:
         return bool(g and g["leader_id"] == uid)
 
     # ---- 留言
-    def add_note(self, gid: str, from_id: str, to_id: str, text: str) -> tuple[bool, str]:
+    def add_note(self, gid: str, from_id: str, to_id: str, text: str) -> tuple[bool, str, int | None]:
         text = (text or "").strip()
         if not text:
             return False, "留言不能为空"
@@ -887,11 +887,15 @@ class Auth:
             return False, "留言最多 500 字"
         if to_id and not self.is_member(to_id, gid):
             return False, "接收人不在本组"
-        self.db.execute(
+        cur = self.db.execute(
             "INSERT INTO notes(group_id,from_id,to_id,text,created_at) VALUES(?,?,?,?,?)",
             (gid, from_id, to_id or None, text, now_iso()))
         self.db.commit()
-        return True, "留言已发送"
+        try:
+            note_id = int(cur.lastrowid)
+        except Exception:
+            note_id = None
+        return True, "留言已发送", note_id
 
     @staticmethod
     def _note_group_filter(gid: str | None) -> tuple[str, list[str]]:

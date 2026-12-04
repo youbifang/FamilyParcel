@@ -122,6 +122,7 @@ button:disabled { cursor: not-allowed; opacity: .5; }
 .hero > * { position: relative; z-index: 1; }
 
 .stat-card {
+  position: relative;
   border: 1px solid rgba(255, 255, 255, .12);
   border-radius: 16px;
   background: rgba(255, 255, 255, .07);
