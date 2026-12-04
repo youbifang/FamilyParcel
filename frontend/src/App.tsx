@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import type { PointerEvent as ReactPointerEvent } from 'react'
 import Icon from './components/Icon'
 import PlatformMark from './components/PlatformMark'
 import { LoginVerification } from './components/LoginVerification'
@@ -474,6 +475,10 @@ export default function App() {
   const assistTsRef = useRef(0)
   const [assistRefresh, setAssistRefresh] = useState(0)
   const [assistText, setAssistText] = useState('')
+  // 人工协助：拖动滑块用的起点/轨迹/耗时，以及画面原图尺寸（画拖动轨迹用）
+  const dragRef = useRef<{ active: boolean; x: number; y: number; t0: number }>({ active: false, x: 0, y: 0, t0: 0 })
+  const [assistTrail, setAssistTrail] = useState<{ x: number; y: number }[]>([])
+  const [assistNat, setAssistNat] = useState({ w: 0, h: 0 })
   const [bindPickerFor, setBindPickerFor] = useState('')
   const [cookieTarget, setCookieTarget] = useState<{ account: string; platform: string } | null>(null)
   const [cookieText, setCookieText] = useState('')
@@ -822,6 +827,47 @@ export default function App() {
         action: { kind, ...extra },
       })
     } catch (e: any) { notify(`操作失败：${e.message}`) }
+  }
+
+  // 把画面上的鼠标坐标换算成采集器浏览器视口坐标（截图 original 尺寸 = 视口尺寸）
+  function assistXY(e: ReactPointerEvent<HTMLImageElement>) {
+    const el = e.currentTarget
+    const rect = el.getBoundingClientRect()
+    return {
+      x: Math.round((e.clientX - rect.left) * (el.naturalWidth || rect.width) / rect.width),
+      y: Math.round((e.clientY - rect.top) * (el.naturalHeight || rect.height) / rect.height),
+    }
+  }
+
+  function assistPointerDown(e: ReactPointerEvent<HTMLImageElement>) {
+    if (e.button !== 0) return
+    const p = assistXY(e)
+    dragRef.current = { active: true, x: p.x, y: p.y, t0: Date.now() }
+    setAssistTrail([p])
+    try { e.currentTarget.setPointerCapture(e.pointerId) } catch { /* ignore */ }
+  }
+
+  function assistPointerMove(e: ReactPointerEvent<HTMLImageElement>) {
+    if (!dragRef.current.active) return
+    const p = assistXY(e)
+    setAssistTrail(prev => prev.length && (prev[prev.length - 1].x === p.x && prev[prev.length - 1].y === p.y)
+      ? prev : [...prev, p])
+  }
+
+  function assistPointerUp(e: ReactPointerEvent<HTMLImageElement>) {
+    if (!dragRef.current.active) return
+    const p = assistXY(e)
+    const start = dragRef.current
+    dragRef.current.active = false
+    setAssistTrail([])
+    try { e.currentTarget.releasePointerCapture(e.pointerId) } catch { /* ignore */ }
+    const dist = Math.abs(p.x - start.x) + Math.abs(p.y - start.y)
+    if (dist < 6) {
+      void assistAction('click', { x: start.x, y: start.y })
+    } else {
+      // 拖动：把起点、终点和耗时都发给采集器，用它逐步移动模拟真人轨迹
+      void assistAction('drag', { x: start.x, y: start.y, x2: p.x, y2: p.y, ms: Date.now() - start.t0 })
+    }
   }
 
   async function withBusy(fn: () => Promise<void>) {
@@ -2244,20 +2290,32 @@ export default function App() {
         <Modal title="人工协助验证" subtitle="这是采集器容器里的真实浏览器画面，点画面即可操作" zClass="z-[95]"
           onClose={() => setAssistOpen(false)}>
           <p className="rounded-xl bg-indigo-50 px-3 py-2 text-[11px] leading-relaxed text-indigo-800">
-            遇到滑块、语音/短信验证码、安全认证时，直接在这个画面里点选和输入，完成后登录会自动继续。
-            画面每 1.2 秒刷新；你看到的就是平台实际收到的操作。
+            遇到滑块，按住滑块拖到缺口即可；语音/短信验证码、安全认证，直接在这个画面里点选和输入。
+            完成后登录会自动继续。画面每 1.2 秒刷新；你看到的就是平台实际收到的操作。
           </p>
           <div className="mt-3 overflow-hidden rounded-xl border border-slate-200 bg-slate-100">
             {assistShot ? (
               <div className="relative">
                 <img src={`data:${assistMime};base64,${assistShot}`} alt="采集器浏览器画面"
-                  className="block w-full cursor-crosshair"
-                  onClick={e => {
-                    const rect = e.currentTarget.getBoundingClientRect()
-                    const x = Math.round((e.clientX - rect.left) * e.currentTarget.naturalWidth / rect.width)
-                    const y = Math.round((e.clientY - rect.top) * e.currentTarget.naturalHeight / rect.height)
-                    void assistAction('click', { x, y })
-                  }} />
+                  className="block w-full cursor-crosshair touch-none select-none"
+                  onLoad={e => {
+                    const el = e.currentTarget
+                    if (el.naturalWidth && el.naturalWidth !== assistNat.w) {
+                      setAssistNat({ w: el.naturalWidth, h: el.naturalHeight })
+                    }
+                  }}
+                  onPointerDown={assistPointerDown}
+                  onPointerMove={assistPointerMove}
+                  onPointerUp={assistPointerUp}
+                  onPointerCancel={() => { dragRef.current.active = false; setAssistTrail([]) }} />
+                {assistTrail.length > 1 && assistNat.w > 0 && (
+                  <svg className="pointer-events-none absolute inset-0 h-full w-full"
+                    viewBox={`0 0 ${assistNat.w} ${assistNat.h}`} preserveAspectRatio="none">
+                    <polyline points={assistTrail.map(p => `${p.x},${p.y}`).join(' ')}
+                      fill="none" stroke="#6366f1" strokeWidth={Math.max(2, assistNat.w / 300)}
+                      strokeLinecap="round" strokeLinejoin="round" opacity="0.85" />
+                  </svg>
+                )}
                 {assistError && <p className="absolute inset-x-2 bottom-2 rounded-lg bg-rose-50/95 px-2 py-1 text-[11px] text-rose-700">{assistError}</p>}
               </div>
             ) : (

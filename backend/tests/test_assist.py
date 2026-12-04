@@ -109,6 +109,28 @@ class AssistApiTests(unittest.TestCase):
         self.assertIn("since=123.4", seen["path"])
         self.assertGreaterEqual(seen["timeout"], 30)
 
+    def test_action_forwards_drag_fields(self):
+        """滑块拖动：起点/终点/耗时必须透传到采集器，且过滤掉注入字段。"""
+        main.HUB.auth.create_group("home", "我的家")
+        main.HUB.auth.create_user("me", "我", "StrongPass1!", "admin", "home")
+        self.client.post("/api/v1/admin/login", json={"id": "me", "password": "StrongPass1!"})
+        seen = {}
+
+        def fake(path, method="GET", payload=None, timeout=20):
+            seen.update(payload or {})
+            return 200, {"ok": True}
+
+        with patch.object(main, "scrapers_json", side_effect=fake):
+            r = self.client.post("/api/v1/scan/assist/action", json={
+                "account": "me", "platform": "jd",
+                "action": {"kind": "drag", "x": 100, "y": 300, "x2": 260, "y2": 301,
+                           "ms": 850, "eval": "alert(1)"},
+            })
+        self.assertEqual(r.status_code, 200)
+        self.assertEqual(seen["action"], {
+            "kind": "drag", "x": 100, "y": 300, "x2": 260, "y2": 301, "ms": 850,
+        })
+
     def test_action_rejects_unknown_kind(self):
         main.HUB.auth.create_group("home", "我的家")
         main.HUB.auth.create_user("me", "我", "StrongPass1!", "admin", "home")

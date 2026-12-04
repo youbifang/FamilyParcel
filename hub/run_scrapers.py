@@ -134,7 +134,7 @@ _LOGIN_TASKS: dict[str, dict] = {}
 # 用来过京东 aq.jd.com/certified 语音验证、滑块、短信码这类机器过不去的关。
 # 会话随登录任务创建，任务结束即失效；操作只作用于当前任务的 page。
 _ASSIST_SESSIONS: dict[str, dict] = {}
-_ASSIST_KINDS = ("click", "type", "press", "scroll", "wait")
+_ASSIST_KINDS = ("click", "drag", "type", "press", "scroll", "wait")
 
 
 def _assist_session(key: str, **kw) -> dict:
@@ -225,6 +225,44 @@ def _assist_end(key: str, state: str = "closed") -> None:
             sess["ts"] = time.time()
 
 
+def _assist_drag(page, act: dict) -> None:
+    """在采集器浏览器里模拟真人拖动滑块：按下 → 分步移动 → 松开。
+
+    前端把用户在画面上按住拖动的【起点、终点、耗时】传进来。我们不能瞬间把
+    鼠标从起点跳到终点（滑块/拼图验证会判定为机器），所以：
+      - 步数按拖动距离估算（约 8px 一步，至少 8 步）；
+      - 每步之间按总耗时均摊一个短停顿（上限 30ms/步，避免拖太久）；
+      - y 轴加 ±1px 的极小抖动，更像真人手抖，但仍能精准落到目标缺口。
+    京东 aq.jd.com 的拼图滑块对直线匀速瞬移敏感，这样处理通过率明显更高。
+    """
+    x1 = float(act.get("x") or 0)
+    y1 = float(act.get("y") or 0)
+    x2 = float(act.get("x2") or 0)
+    y2 = float(act.get("y2") or 0)
+    ms = float(act.get("ms") or 0)
+    distance = max(abs(x2 - x1), abs(y2 - y1))
+    steps = max(8, min(int(distance / 8) + 1, 60))
+    # 让每步停顿贴近用户实际拖动速度，但限制在 4~30ms，避免一次操作卡太久。
+    pause = 0.0
+    if ms > 0:
+        pause = max(0.004, min(ms / 1000.0 / steps, 0.03))
+
+    page.mouse.move(x1, y1)
+    page.mouse.down()
+    try:
+        for i in range(1, steps + 1):
+            ratio = i / steps
+            nx = x1 + (x2 - x1) * ratio
+            ny = y1 + (y2 - y1) * ratio
+            if 0 < i < steps:
+                ny += 1 if i % 2 else -1  # ±1px 手抖
+            page.mouse.move(nx, ny)
+            if pause:
+                page.wait_for_timeout(max(1, int(pause * 1000)))
+    finally:
+        page.mouse.up()
+
+
 def _assist_act(key: str, action: dict) -> dict:
     """前端把点击/输入放进队列，登录 worker 在浏览器线程里执行。"""
     kind = str(action.get("kind") or "")
@@ -239,7 +277,7 @@ def _assist_act(key: str, action: dict) -> dict:
         act = dict(action)
         if kind == "type":
             act["text"] = str(act.get("text") or "")[:200]
-        for field in ("x", "y", "dy", "ms"):
+        for field in ("x", "y", "x2", "y2", "dy", "ms"):
             if field in act:
                 try:
                     act[field] = float(act[field])
@@ -382,6 +420,10 @@ def _login_worker(cfg: dict, account: str, platform: str, gen: str = "",
                             kind = act.get("kind")
                             if kind == "click":
                                 p.mouse.click(float(act.get("x") or 0), float(act.get("y") or 0))
+                            elif kind == "drag":
+                                # 滑块验证：按下→分步移动→松开。步数按用户实际拖动
+                                # 距离/耗时估算，中间带短停顿，模拟真人轨迹而不是瞬间瞬移。
+                                _assist_drag(p, act)
                             elif kind == "type":
                                 p.keyboard.type(str(act.get("text") or ""))
                             elif kind == "press":

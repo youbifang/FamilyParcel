@@ -1070,8 +1070,8 @@ def scan_assist_action(request: Request, body: dict = Body(default={})):
     action = body.get("action") if isinstance(body.get("action"), dict) else {}
     # 只转发白名单字段，避免把任意结构塞进采集器。
     allowed = {k: v for k, v in action.items()
-               if k in ("kind", "x", "y", "text", "key", "dy", "ms")}
-    if allowed.get("kind") not in ("click", "type", "press", "scroll", "wait"):
+               if k in ("kind", "x", "y", "x2", "y2", "text", "key", "dy", "ms")}
+    if allowed.get("kind") not in ("click", "drag", "type", "press", "scroll", "wait"):
         return fail(400, "不支持的操作类型")
     if "text" in allowed:
         allowed["text"] = str(allowed["text"])[:200]
