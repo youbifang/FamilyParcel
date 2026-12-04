@@ -1191,28 +1191,36 @@ def join_request_resolve(request: Request, body: dict = Body(default={})):
     rid = body.get("id")
     row = HUB.auth.db.execute("SELECT * FROM join_requests WHERE id=?", (rid,)).fetchone()
     success, msg = HUB.auth.resolve_join_request(rid, u["id"], accept)
-    if success:
-        applicant = HUB.auth.user(row["applicant_id"]) if row else None
-        applicant_name = applicant["username"] if applicant else (row["applicant_id"] if row else "对方")
+    if success and row:
+        kind = row["kind"]
+        applicant = HUB.auth.user(row["applicant_id"])
+        applicant_name = applicant["username"] if applicant else row["applicant_id"]
         group = HUB.auth.db.execute("SELECT name FROM groups WHERE id=?",
-                                    (row["group_id"] if row else "",)).fetchone()
-        group_name = group["name"] if group else (row["group_id"] if row else "群组")
+                                    (row["group_id"],)).fetchone()
+        group_name = group["name"] if group else row["group_id"]
+        # 申请入群：结果是通知申请人；个人码拉人：结果是通知发起邀请的人。
+        # 两种情况下，处理结果的一方本人刚操作过，不再重复推给自己。
+        result_uid = row["applicant_id"] if kind == "apply" else row["sponsor_id"]
         if accept:
             if applicant:
                 ensure_scraper_account(applicant["id"], applicant["username"])
-            notify_event(f"joinres:{rid}", row["applicant_id"],
-                         f"✅ 你已加入「{group_name}」，现在可以看到这个家庭的取件码了",
-                         "加入成功")
+            if kind == "apply":
+                text = f"✅ 你已加入「{group_name}」，现在可以看到这个家庭的取件码了"
+            else:
+                text = f"✅ {applicant_name} 已同意加入「{group_name}」"
+            notify_event(f"joinres:{rid}", result_uid, text, "入群申请结果")
             for m in HUB.auth.group_members(row["group_id"]):
-                if m["id"] == row["applicant_id"]:
+                if m["id"] in (row["applicant_id"], row["sponsor_id"]):
                     continue
                 notify_event(f"joinnew:{rid}", m["id"],
                              f"👋 {applicant_name} 已加入「{group_name}」",
                              "新成员加入")
         else:
-            notify_event(f"joinres:{rid}", row["applicant_id"],
-                         f"你加入「{group_name}」的申请未通过，如有疑问请联系群里的人",
-                         "入群申请结果")
+            if kind == "apply":
+                text = f"你加入「{group_name}」的申请未通过，如有疑问请联系群里的人"
+            else:
+                text = f"{applicant_name} 拒绝了加入「{group_name}」的邀请"
+            notify_event(f"joinres:{rid}", result_uid, text, "入群申请结果")
     return ok({"message": msg}) if success else fail(400, msg)
 
 

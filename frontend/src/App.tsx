@@ -520,6 +520,11 @@ export default function App() {
   const switchingRef = useRef(false)
   const noteQueryRef = useRef('')
   const notePageRef = useRef(1)
+  const loadBusyRef = useRef(false)
+  const liveBusyRef = useRef(false)
+  const autoReadRef = useRef(false)
+  const seenUserIdRef = useRef<string | undefined>(undefined)
+  const lastCountsRef = useRef<{ pending: number; picked: number; incoming: number; notes: number } | null>(null)
 
   const notify = useCallback((msg: string, kind?: ToastKind, duration = 2600) => {
     const resolved: ToastKind = kind || (/失败|错误|不可用|超时|无效|无权/.test(msg) ? 'error'
@@ -530,10 +535,7 @@ export default function App() {
   }, [])
 
   const markSeen = useCallback((key: SeenKey) => {
-    setSeenMarks(prev => {
-      if (prev[key] && Date.now() - prev[key]! < 1000) return prev
-      return { ...prev, [key]: Date.now() }
-    })
+    setSeenMarks(prev => ({ ...prev, [key]: Date.now() }))
   }, [])
 
   const loadChallenge = useCallback(async () => {
@@ -670,13 +672,11 @@ export default function App() {
   }, [me?.user?.role, userGroups])
 
   const load = useCallback(async () => {
+    if (loadBusyRef.current) return
+    loadBusyRef.current = true
     try {
       const m = await api<Me>('/api/v1/me')
       setMe(m)
-      if (m.user?.id) setSeenMarks(prev => {
-        const next = readSeenMarks(m.user?.id)
-        return JSON.stringify(prev) === JSON.stringify(next) ? prev : next
-      })
       if (!m.logged_in) {
         setItems([]); setAccounts([]); scopeRef.current = ''
         if (!challengeLoadedRef.current) void loadChallenge()
@@ -703,9 +703,36 @@ export default function App() {
         setAccounts([]); setQrToken('')
         setAccountError('绑定服务暂不可用，扫码 / Cookie 入口暂时不能操作')
       }
-      void loadInvites(); void loadJoinRequests(); void loadNotes(scope)
+      await Promise.all([loadInvites(), loadJoinRequests(), loadNotes(scope)])
     } catch { /* api() 已处理 401 */ }
+    finally { loadBusyRef.current = false }
   }, [loadChallenge, loadInvites, loadJoinRequests, loadNotes])
+
+  // 轻量静默刷新：只拉角标和列表数据，不碰扫码绑定等重接口。
+  const refreshLive = useCallback(async () => {
+    if (liveBusyRef.current || loadBusyRef.current) return
+    liveBusyRef.current = true
+    try {
+      const m = await api<Me>('/api/v1/me')
+      setMe(m)
+      if (!m.logged_in) return
+      setUserGroups(m.user_groups || [])
+      const serverView = m.settings?.admin_view_groups || ''
+      if (!switchingRef.current) {
+        setView(serverView)
+        scopeRef.current = serverView
+      }
+      const scope = scopeRef.current
+      const q = scope ? `&group_id=${encodeURIComponent(scope)}` : ''
+      const [a] = await Promise.all([
+        api<{ items: Parcel[] }>(`/api/v1/all?limit=1000${q}`),
+        loadJoinRequests(),
+        loadNotes(scope),
+      ])
+      setItems(a.items || []); setDataError('')
+    } catch { /* 后台静默刷新，失败不影响当前操作 */ }
+    finally { liveBusyRef.current = false }
+  }, [loadJoinRequests, loadNotes])
 
   const loadMembers = useCallback(async () => {
     try {
@@ -717,7 +744,10 @@ export default function App() {
   useEffect(() => {
     void load()
     api<Version>('/api/v1/version').then(setVersion).catch(() => {})
-    const timer = window.setInterval(() => { if (!document.hidden) void load() }, 30000)
+    // 全量数据 30 秒一次；角标 / 留言 / 待确认 6 秒静默刷新一次。
+    const fullTimer = window.setInterval(() => { if (!document.hidden) void load() }, 30000)
+    const liveTimer = window.setInterval(() => { if (!document.hidden) void refreshLive() }, 6000)
+    const onVisible = () => { if (!document.hidden) void refreshLive() }
     const onNeedLogin = () => setMe(prev => (prev ? { ...prev, logged_in: false } : prev))
     const onPermission = (e: Event) => {
       const d = (e as CustomEvent<{ message?: string; hint?: string }>).detail || {}
@@ -727,15 +757,20 @@ export default function App() {
     window.addEventListener('fp:need-login', onNeedLogin)
     window.addEventListener('fp:permission-denied', onPermission)
     window.addEventListener('hashchange', onHash)
+    window.addEventListener('focus', onVisible)
+    document.addEventListener('visibilitychange', onVisible)
     return () => {
-      window.clearInterval(timer)
+      window.clearInterval(fullTimer)
+      window.clearInterval(liveTimer)
       window.removeEventListener('fp:need-login', onNeedLogin)
       window.removeEventListener('fp:permission-denied', onPermission)
       window.removeEventListener('hashchange', onHash)
+      window.removeEventListener('focus', onVisible)
+      document.removeEventListener('visibilitychange', onVisible)
       scanRef.current++
       if (toastTimer.current) window.clearTimeout(toastTimer.current)
     }
-  }, [load, notify])
+  }, [load, refreshLive, notify])
 
   useEffect(() => {
     if (tab === 'groups' && me?.can_manage_members) void loadMembers()
@@ -1287,6 +1322,13 @@ export default function App() {
   }
 
   const user = me?.user as User | undefined
+  // 切换账号时读取该账号的已读时间戳；轮询不再覆盖它，避免刚看过的消息反复变「新」。
+  useEffect(() => {
+    const uid = user?.id
+    if (!uid || seenUserIdRef.current === uid) return
+    seenUserIdRef.current = uid
+    setSeenMarks(readSeenMarks(uid))
+  }, [user?.id])
   useEffect(() => {
     if (user?.id) writeSeenMarks(user.id, seenMarks)
   }, [seenMarks, user?.id])
@@ -1351,6 +1393,31 @@ export default function App() {
     if (tab === 'picked' && pickedNewCount) markSeen('picked')
     if (tab === 'groups' && incomingNewCount) markSeen('groups')
   }, [tab, pendingNewCount, pickedNewCount, incomingNewCount, me?.logged_in, markSeen])
+
+  // 停留在留言页时，新留言到达即自动标记已读并清掉角标。
+  useEffect(() => {
+    if (!me?.logged_in || tab !== 'notes' || !noteUnreadCount || autoReadRef.current) return
+    autoReadRef.current = true
+    void markAllNotesRead().finally(() => { autoReadRef.current = false })
+  }, [tab, noteUnreadCount, me?.logged_in, markAllNotesRead])
+
+  // 静默刷新发现新内容时给一次轻提示；用户正停留的栏目不再重复提示。
+  useEffect(() => {
+    if (!me?.logged_in) { lastCountsRef.current = null; return }
+    const now = {
+      pending: pendingNewCount, picked: pickedNewCount,
+      incoming: incomingNewCount, notes: unreadNotes,
+    }
+    const prev = lastCountsRef.current
+    lastCountsRef.current = now
+    if (!prev) return
+    const parts: string[] = []
+    if (now.pending > prev.pending && tab !== 'pending') parts.push(`${now.pending - prev.pending} 件新到包裹`)
+    if (now.picked > prev.picked && tab !== 'picked') parts.push(`${now.picked - prev.picked} 件新归档`)
+    if (now.incoming > prev.incoming && tab !== 'groups') parts.push(`${now.incoming - prev.incoming} 条待确认`)
+    if (now.notes > prev.notes && tab !== 'notes') parts.push(`${now.notes - prev.notes} 条新留言`)
+    if (parts.length) notify(parts.join('，'), 'info', 4200)
+  }, [pendingNewCount, pickedNewCount, incomingNewCount, unreadNotes, tab, me?.logged_in, notify])
 
   function switchTab(next: Tab) {
     setTab(next)

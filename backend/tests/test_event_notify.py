@@ -28,7 +28,7 @@ os.environ.update({
     "FP_ADMIN_DIST": str(BACKEND.parent / "admin-frontend/dist"),
 })
 
-from app import main, notify  # noqa: E402
+from app import core, main, notify  # noqa: E402
 
 
 class EventNotifyTests(unittest.TestCase):
@@ -49,6 +49,12 @@ class EventNotifyTests(unittest.TestCase):
             "FP_ADMIN_DIST": str(BACKEND.parent / "admin-frontend/dist"),
         })
         self.env.start()
+        # 每个用例用全新 HUB，避免同组重复入群 / 重复申请导致顺序依赖。
+        self._old_hub, self._old_cfg = main.HUB, main.CFG
+        config_path = str(BACKEND.parent / "config.hub.json")
+        main.HUB = core.Hub(str(root / "data/hub.sqlite"),
+                            core.load_config(config_path), config_path)
+        main.CFG = main.HUB.cfg
         self.client = TestClient(main.app)
         main.HUB.auth.create_group("home", "我的家")
         for uid, name in (("alice", "Alice"), ("bob", "Bob")):
@@ -61,6 +67,7 @@ class EventNotifyTests(unittest.TestCase):
             })
 
     def tearDown(self):
+        main.HUB, main.CFG = self._old_hub, self._old_cfg
         self.env.stop()
         self.tmp.cleanup()
 
@@ -129,9 +136,73 @@ class EventNotifyTests(unittest.TestCase):
         titles = [(uid, title) for uid, title, _ in calls]
         self.assertIn(("alice", "入群申请待确认"), titles)
         self.assertIn(("bob", "入群申请待确认"), titles)
-        self.assertIn(("solo", "加入成功"), titles)
+        self.assertIn(("solo", "入群申请结果"), titles)
+        self.assertTrue(any("你已加入" in text for uid, title, text in calls
+                            if uid == "solo" and title == "入群申请结果"))
         self.assertIn(("alice", "新成员加入"), titles)
         self.assertNotIn(("solo", "入群申请待确认"), titles)
+
+    def test_apply_reject_notifies_applicant(self):
+        invite, err = main.HUB.auth.create_invite("group", "home", "admin")
+        self.assertTrue(invite, err)
+        calls = []
+        with patch.object(notify, "notify_user",
+                          side_effect=lambda cfg, auth, uid, text, title="", **kw: (
+                              calls.append((uid, title, text)) or {uid: True})):
+            self._login("solo")
+            r = self.client.post("/api/v1/invite/request", json={"code": invite["code"]})
+            req_id = r.json()["request"]["id"]
+            self._login("alice")
+            r = self.client.post("/api/v1/join-request/resolve",
+                                 json={"id": req_id, "accept": False})
+            self.assertEqual(r.status_code, 200)
+        titles = [(uid, title) for uid, title, _ in calls]
+        self.assertIn(("solo", "入群申请结果"), titles)
+        self.assertTrue(any("未通过" in text for _, title, text in calls if title == "入群申请结果"))
+
+    def test_invite_accept_notifies_sponsor(self):
+        invite, err = main.HUB.auth.create_invite("personal", "", "solo")
+        self.assertTrue(invite, err)
+        calls = []
+        with patch.object(notify, "notify_user",
+                          side_effect=lambda cfg, auth, uid, text, title="", **kw: (
+                              calls.append((uid, title, text)) or {uid: True})):
+            self._login("alice")
+            r = self.client.post("/api/v1/invite/request",
+                                 json={"code": invite["code"], "group_id": "home"})
+            self.assertEqual(r.status_code, 200)
+            req_id = r.json()["request"]["id"]
+            self._login("solo")
+            r = self.client.post("/api/v1/join-request/resolve",
+                                 json={"id": req_id, "accept": True})
+            self.assertEqual(r.status_code, 200)
+        titles = [(uid, title) for uid, title, _ in calls]
+        self.assertIn(("solo", "入群邀请待确认"), titles)
+        self.assertIn(("alice", "入群申请结果"), titles)
+        self.assertNotIn(("solo", "入群申请结果"), titles,
+                         "刚点同意的人不需要再收到自己的结果推送")
+        self.assertIn(("bob", "新成员加入"), titles)
+
+    def test_invite_reject_notifies_sponsor(self):
+        invite, err = main.HUB.auth.create_invite("personal", "", "solo")
+        self.assertTrue(invite, err)
+        calls = []
+        with patch.object(notify, "notify_user",
+                          side_effect=lambda cfg, auth, uid, text, title="", **kw: (
+                              calls.append((uid, title, text)) or {uid: True})):
+            self._login("alice")
+            r = self.client.post("/api/v1/invite/request",
+                                 json={"code": invite["code"], "group_id": "home"})
+            req_id = r.json()["request"]["id"]
+            self._login("solo")
+            r = self.client.post("/api/v1/join-request/resolve",
+                                 json={"id": req_id, "accept": False})
+            self.assertEqual(r.status_code, 200)
+        titles = [(uid, title) for uid, title, _ in calls]
+        self.assertIn(("alice", "入群申请结果"), titles)
+        self.assertNotIn(("solo", "入群申请结果"), titles)
+        self.assertNotIn(("bob", "新成员加入"), titles)
+        self.assertTrue(any("拒绝" in text for _, title, text in calls if title == "入群申请结果"))
 
 
 if __name__ == "__main__":
