@@ -252,6 +252,96 @@ class JdRealLoginTest(unittest.TestCase):
         self.assertTrue(ok)
         self.assertEqual(s.confirm_calls, 1)
 
+    def test_orders_page_triggers_confirm_even_if_cookie_unchanged(self):
+        """协助登录：拼多多已到 orders.html 但 cookie 指纹没变，也必须真校验。
+
+        2026-12-05 用户实测：手机验证码登录成功后页面停在 orders.html（能看到订单），
+        但平台复用了同名同值的 session cookie，cookie 指纹与 baseline 相同，
+        旧逻辑 `if not scanned: continue` 静默卡住，直到超时都不判成功。
+        兜底用「深度业务页 URL」触发真校验；安全性由 login_confirmed 的身份校验保证。
+        """
+        import scrapers
+        from scrapers import PddScraper
+
+        class Stub(PddScraper):
+            def __init__(self):
+                super().__init__("t", Path("/tmp"), Path("/tmp"))
+                self.confirm_calls = 0
+
+            def _refresh_qr_if_needed(self, page):
+                pass
+
+            def _shot(self, page, timeout=12.0):
+                return b"png"
+
+            def is_logged_in(self, ctx):
+                return True
+
+            def login_redirect_ok(self, page):
+                return True
+
+            def _cookie_fingerprint(self, ctx):
+                return {"same": "1"}  # 始终不变
+
+            def login_confirmed(self, ctx):
+                self.confirm_calls += 1
+                return True  # 真校验通过（页面里有绑定手机号/包裹）
+
+        s = Stub()
+        clock = [0.0]
+        url = "https://mobile.pinduoduo.com/orders.html?type=0"
+        with patch.object(scrapers.time, "time", lambda: clock[0]), \
+                patch.object(scrapers.time, "sleep",
+                             lambda sec: clock.__setitem__(0, clock[0] + sec)), \
+                patch.object(scrapers, "atomic_write", lambda *a, **k: None):
+            ok = s.wait_login(_FakeCtxPage([], _FakePage(url)),
+                              _FakePage(url), Path("/tmp/q.png"),
+                              timeout=120, interval=15)
+        self.assertTrue(ok, "页面已到订单页应触发真校验并判成功")
+        self.assertGreaterEqual(s.confirm_calls, 1)
+
+    def test_home_page_without_cookie_change_still_fails(self):
+        """反例：只停在首页(home.jd.com)且 cookie 没变，不能被兜底误判成功。"""
+        import scrapers
+        from scrapers import JdScraper
+
+        class Stub(JdScraper):
+            def __init__(self):
+                super().__init__("t", Path("/tmp"), Path("/tmp"))
+                self.confirm_calls = 0
+
+            def _refresh_qr_if_needed(self, page):
+                pass
+
+            def _shot(self, page, timeout=12.0):
+                return b"png"
+
+            def is_logged_in(self, ctx):
+                return True
+
+            def login_redirect_ok(self, page):
+                return True
+
+            def _cookie_fingerprint(self, ctx):
+                return {"same": "1"}
+
+            def login_confirmed(self, ctx):
+                self.confirm_calls += 1
+                return True
+
+        s = Stub()
+        clock = [0.0]
+        url = "https://home.jd.com/"
+        with patch.object(scrapers.time, "time", lambda: clock[0]), \
+                patch.object(scrapers.time, "sleep",
+                             lambda sec: clock.__setitem__(0, clock[0] + sec)), \
+                patch.object(scrapers, "atomic_write", lambda *a, **k: None):
+            ok = s.wait_login(_FakeCtxPage([], _FakePage(url)),
+                              _FakePage(url), Path("/tmp/q.png"),
+                              timeout=120, interval=15)
+        self.assertFalse(ok, "仅停首页且 cookie 未变，不能判成功")
+        self.assertEqual(s.confirm_calls, 0)
+
 
 class MobileLoginSwitchTest(unittest.TestCase):
     def test_switch_mobile_login_overrides_ua_and_navigates(self):

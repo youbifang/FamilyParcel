@@ -611,6 +611,7 @@ class Scraper:
         [login_confirmed] 真校验；真校验要开一次列表页，不能每 15 秒来一遍。
         """
         deadline = time.time() + timeout
+        started = time.time()
         baseline = self._cookie_fingerprint(ctx)
         last_confirm = 0.0
         confirm_every = max(30.0, float(interval) * 2)
@@ -656,13 +657,58 @@ class Scraper:
             if not by_cookie and not by_url:
                 continue
             scanned = self._cookie_fingerprint(ctx) != baseline
-            if not scanned:
-                continue
             now = time.time()
+            # 2026-12-05 修复：协助登录时页面已到 orders.html/index.html 这类
+            # 「登录后业务页」，但 cookie 指纹可能没变化（平台复用 token / 同名同值），
+            # 旧逻辑 `if not scanned: continue` 会静默卡住、直到超时都不做真校验。
+            # 兜底：页面 URL 稳定落在业务页且已过 confirm_every，也触发一次真校验。
+            # 安全性由 login_confirmed 保证——它开列表页看 phoneList/包裹身份，
+            # 不是只看 URL，所以京东那种「停在首页但未扫码」仍不会被误判成功。
+            # 只用「深度业务页」做兜底信号：orders.html / personal.html /
+            # mycenter 这类必须登录后才能到达的页面。排除 home.jd.com、
+            # m.jd.com/ 这类未登录也能停的首页，否则京东未扫码会被兜底误判。
+            strict_url = False
+            try:
+                _u = (page.url or "").lower() if page else ""
+                strict_url = any(
+                    k in _u for k in (
+                        "orders.html", "personal.html", "mycenter",
+                        "buyertrade.taobao.com", "i.taobao.com/my_itaobao",
+                    )
+                )
+            except Exception:
+                pass
+            url_signal = strict_url and (now - started) >= confirm_every
+            if not scanned and not url_signal:
+                try:
+                    _diag = getattr(self, '_log_diag', None)
+                    if _diag and by_url:
+                        _diag(f"{self.account}_{self.platform} 登录判定: 页面已在业务页但 cookie 未变，等待真校验窗口")
+                except Exception:
+                    pass
+                continue
             if now - last_confirm < confirm_every:
                 continue
             last_confirm = now
-            if self.login_confirmed(ctx):
+            # 2026-12-05：协助登录排障日志。京东/拼多多改用「cookie 变了 + 真校验」
+            # 双重条件后，曾出现用户在协助画面里登录成功、页面已到 orders.html，
+            # 但 wait_login 迟迟不返回 done 的情况。这里把每一步判定打出来，
+            # 便于从 supervisor-scrapers.log 直接看到卡在哪个条件，而不是靠猜。
+            try:
+                _diag = getattr(self, '_log_diag', None)
+                if _diag:
+                    _diag(f"{self.account}_{self.platform} 登录判定: by_cookie={by_cookie} "
+                          f"by_url={by_url} scanned={scanned} url={(page.url or '')[:80]}")
+            except Exception:
+                pass
+            confirmed = self.login_confirmed(ctx)
+            try:
+                _diag = getattr(self, '_log_diag', None)
+                if _diag:
+                    _diag(f"{self.account}_{self.platform} 真校验结果={confirmed}")
+            except Exception:
+                pass
+            if confirmed:
                 try:
                     atomic_write(png_path, self._shot(page, timeout=1.5))
                 except Exception:
