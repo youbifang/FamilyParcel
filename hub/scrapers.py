@@ -98,12 +98,27 @@ _QR_FIND_JS = r"""
 LOGIN_COOKIES = {
     "pdd": [["pdd_user_id"], ["PDDAccessToken"]],
     "taobao": [["cookie2", "unb"]],
-    "jd": [["pt_key", "pt_pin"]],
+    # 京东 2026-12 起扫码登录走 aq.jd.com 安全验证，不再下发传统 pt_key+pt_pin，
+    # 而是下发 3AB9D23F7A4B3C9B / 3AB9D23F7A4B3CSS 这类风控 cookie 名 + JSESSIONID。
+    # 这些 hash 名会随风控策略变化、不能写死，所以京东主要靠「页面已跳到首页」兜底
+    # （见 LOGGED_IN_URL_PARTS / login_redirect_ok）。这里保留 pt_key+pt_pin 兼容老会话，
+    # 并额外接受 JSESSIONID + __jda（新版扫码落地首页的稳定组合）。
+    "jd": [["pt_key", "pt_pin"], ["JSESSIONID", "__jda"]],
     # 社交电商暂不启用，配置保留在注释里，恢复时解开即可。
     # "kuaishou": [["userId", "kuaishou.server.web_st"],
     #              ["kuaishou.server.web_st"], ["passToken", "userId"]],
     # "douyin": [["sessionid", "ttwid"], ["sessionid"]],
     # "dewu": [["dewutoken"], ["token"], ["H5_SAVE_TOKEN"]],
+}
+
+# 「页面已经跳到登录后的业务页」的 URL 特征 —— cookie 名会变，但落地页稳定。
+# 用于扫码等待里的兜底判定：只要浏览器已离开登录页、到达这些业务页，就算登录成功。
+# 注意：登录页本身（passport/login.html/certified）绝不能列入，否则会误判。
+LOGGED_IN_URL_PARTS = {
+    "jd": ["home.jd.com", "order.jd.com", "trade.m.jd.com"],
+    "pdd": ["mobile.pinduoduo.com/index.html", "mobile.pinduoduo.com/personal.html",
+            "mobile.pinduoduo.com/orders.html"],
+    "taobao": ["i.taobao.com/my_itaobao", "buyertrade.taobao.com"],
 }
 
 ENTRY_URLS = {
@@ -173,6 +188,30 @@ class Scraper:
     def is_logged_in(self, ctx: BrowserContext) -> bool:
         names = {c["name"] for c in ctx.cookies()}
         return any(all(n in names for n in group) for group in LOGIN_COOKIES[self.platform])
+
+    def login_redirect_ok(self, page) -> bool:
+        """扫码/协助登录后，浏览器是否已跳到登录后的业务页（兜底判定）。
+
+        平台改 cookie 名（京东 2026-12 已改名）或 cookie 判定时机过早时，
+        is_logged_in() 会漏判；但「页面已经落到 home.jd.com / personal.html」是
+        稳定的事实。这里只看当前页 URL，绝不接受登录页本身。
+        """
+        from urllib.parse import urlsplit
+        try:
+            url = (page.url or "") if page else ""
+        except Exception:
+            return False
+        if not url:
+            return False
+        parts = urlsplit(url)
+        # 只看 scheme+host+path，不看 query：拼多多成功页 URL 形如
+        # index.html?refer_page_name=login，query 里的 login 不能当成"还在登录页"。
+        base = f"{parts.scheme}://{parts.netloc}{parts.path}".lower()
+        # 仍在登录/验证页，一律不算成功（判断路径，不含 query）
+        for bad in ("login", "passport", "certified", "signin"):
+            if bad in parts.path.lower() or bad in parts.netloc.lower():
+                return False
+        return any(part in base for part in LOGGED_IN_URL_PARTS.get(self.platform, []))
 
     def open_context(self, pw, headless: bool = True,
                      fresh: bool = False) -> BrowserContext:
@@ -533,14 +572,19 @@ class Scraper:
                     on_tick(ctx, page)
                 except Exception:
                     pass
-            if not self.is_logged_in(ctx):
+            # cookie 判定 或「页面已跳到登录后业务页」兜底，任一满足就继续做真校验。
+            # 京东 2026-12 扫码后不再下发 pt_key/pt_pin，只靠 cookie 名会永远卡在
+            # 这里直到超时（实测：页面已到 home.jd.com 却判未登录）。
+            by_cookie = self.is_logged_in(ctx)
+            by_url = self.login_redirect_ok(page)
+            if not by_cookie and not by_url:
                 continue
             now = time.time()
             scanned = self._cookie_fingerprint(ctx) != baseline
             if not scanned and now - last_confirm < confirm_every:
                 continue
             last_confirm = now
-            if self.login_confirmed(ctx):
+            if by_url or self.login_confirmed(ctx):
                 try:
                     atomic_write(png_path, self._shot(page, timeout=1.5))
                 except Exception:
