@@ -49,7 +49,7 @@ RUN apt-get update \
 # import 校验，确保镜像里运行时一定拿得到该模块。
 COPY backend/requirements.txt /app/requirements.txt
 RUN python3 -m pip install --no-cache-dir \
-      'fastapi>=0.115,<0.165' \
+      'fastapi>=0.115,<0.116' \
       'uvicorn[standard]>=0.30,<1' \
       'captcha>=0.5,<1' \
       'pillow>=10,<14' \
