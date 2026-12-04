@@ -1842,23 +1842,25 @@ export default function App() {
                 <div className="mt-5 space-y-2.5">
                   {userGroups.map(g => (
                     <div key={g.id} className="surface p-3.5">
-                      <div className="flex flex-wrap items-center gap-3">
-                        <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-indigo-50 text-sm font-semibold text-indigo-600">
+                      <div className="flex items-start gap-3">
+                        <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-indigo-50 text-sm font-semibold text-indigo-600">
                           {g.name.slice(0, 1)}
                         </div>
                         <div className="min-w-0 flex-1">
                           <div className="flex flex-wrap items-center gap-2 text-sm font-medium text-slate-800">
-                            {g.name}
-                            {g.leader_id === user?.id && <span className="badge bg-indigo-50 text-indigo-700"><Icon name="crown" className="mr-1 h-3 w-3" />组长</span>}
+                            <span className="break-words">{g.name}</span>
+                            {g.leader_id === user?.id && <span className="badge shrink-0 bg-indigo-50 text-indigo-700"><Icon name="crown" className="mr-1 h-3 w-3" />组长</span>}
                           </div>
-                          <div className="text-[11px] text-slate-400">id: {g.id} · 加入于 {fmtTime(g.joined_at || null)}</div>
+                          <div className="mt-0.5 break-words text-[11px] text-slate-400">id: {g.id} · 加入于 {fmtTime(g.joined_at || null)}</div>
                         </div>
-                        <div className="flex items-center gap-2 rounded-xl border border-slate-200 px-2.5 py-1.5 text-xs text-slate-600 transition-colors hover:border-slate-300 hover:bg-slate-50/60">
-                          <Icon name={g.share_enabled ? 'eye' : 'eyeoff'} className="h-3.5 w-3.5 text-slate-400" />
-                          共享取件码
-                          <Switch label={`共享取件码（${g.name}）`} checked={!!g.share_enabled}
-                            onChange={v => void toggleShare(g.id, v)} />
-                        </div>
+                      </div>
+                      <div className="mt-3 flex items-center justify-between gap-2 rounded-xl border border-slate-200 px-3 py-2 text-xs text-slate-600">
+                        <span className="flex min-w-0 items-center gap-2">
+                          <Icon name={g.share_enabled ? 'eye' : 'eyeoff'} className="h-3.5 w-3.5 shrink-0 text-slate-400" />
+                          <span className="truncate">共享取件码</span>
+                        </span>
+                        <Switch label={`共享取件码（${g.name}）`} checked={!!g.share_enabled}
+                          onChange={v => void toggleShare(g.id, v)} />
                       </div>
                       <div className="mt-3 flex flex-wrap gap-2 border-t border-slate-100 pt-3">
                         {(isAdmin || (isLeader && g.leader_id === user?.id)) && (
@@ -2115,13 +2117,13 @@ export default function App() {
                     {/* 绑定列表 */}
                     <div className="px-4 py-4 sm:px-5">
                       <div className="flex items-center justify-between gap-2">
-                        <div>
+                        <div className="min-w-0">
                           <p className="text-sm font-medium text-slate-800">已绑定的平台</p>
                           <p className="mt-0.5 text-[11px] text-slate-400">共 {boundRows.length} 个 · 同一平台只能绑定一次</p>
                         </div>
-                        <button className="btn py-1.5 text-xs" disabled={availableRows.length === 0}
+                        <button className="btn shrink-0 whitespace-nowrap py-1.5 text-xs" disabled={availableRows.length === 0}
                           onClick={() => setBindPickerFor(account)}>
-                          <Icon name="plus" className="h-3.5 w-3.5" />添加绑定
+                          <Icon name="plus" className="h-3.5 w-3.5 shrink-0" />添加绑定
                         </button>
                       </div>
 

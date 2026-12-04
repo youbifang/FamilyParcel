@@ -42,6 +42,8 @@ button:disabled { cursor: not-allowed; opacity: .55; }
     @apply inline-flex items-center justify-center gap-2 rounded-xl border border-slate-200 bg-white px-3.5 py-2 font-medium text-slate-700 transition hover:border-slate-300 hover:bg-slate-50 active:scale-[.98];
     font-size: 13px;
     line-height: 18px;
+    /* 按钮文字不换行：窄屏挤压时应整体换行，不能把「改名」「删除」折成竖排 */
+    white-space: nowrap;
   }
   .btn.text-xs { font-size: 12px; line-height: 16px; }
   .top-btn {

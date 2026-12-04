@@ -48,6 +48,9 @@ button:disabled { cursor: not-allowed; opacity: .5; }
        .btn 内部规则压掉回退到浏览器默认 16px，导致相邻按钮一个字大一个字小。 */
     font-size: 13px;
     line-height: 18px;
+    /* 按钮文字一律不换行：窄屏下 flex 挤压会把「改名」「删除」挤成竖排，
+       正确做法是让按钮整体换行，而不是把文字折行。 */
+    white-space: nowrap;
   }
   /* 提高特异性，保证 button / a 两种标签的紧凑按钮字号完全一致 */
   .btn.text-xs { font-size: 12px; line-height: 16px; }

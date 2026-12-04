@@ -787,14 +787,14 @@ export default function App() {
                   {groups.map(g => (
                     <div key={g.id} className="rounded-xl border border-slate-200 p-3.5">
                       <div className="flex flex-wrap items-center justify-between gap-2">
-                        <div><div className="text-sm font-medium">{g.name}</div>
+                        <div className="min-w-0 flex-1"><div className="break-words text-sm font-medium">{g.name}</div>
                           <div className="text-[11px] text-slate-400">id: {g.id} · {g.member_count ?? 0} 名成员</div></div>
-                        <div className="flex gap-2">
-                          <button className="btn py-1 text-xs" onClick={() => {
+                        <div className="flex flex-wrap items-center justify-end gap-2">
+                          <button className="btn shrink-0 py-1 text-xs" onClick={() => {
                             const name = window.prompt('新组名：', g.name)
                             if (name) void action('/api/v1/admin/group/rename', { id: g.id, name })
                           }}>改名</button>
-                          <button className="btn btn-danger py-1 text-xs" onClick={() => {
+                          <button className="btn btn-danger shrink-0 py-1 text-xs" onClick={() => {
                             if (window.confirm(`删除组 ${g.id}？成员与数据会移到其余分组。`))
                               void action('/api/v1/admin/group/remove', { id: g.id }, '组已删除')
                           }}>删除</button>
@@ -945,25 +945,25 @@ export default function App() {
                 <div className="mt-4 space-y-2">
                   {pagedAccounts.map(a => (
                     <div key={a.id} className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200 p-3">
-                      <div>
+                      <div className="min-w-0 flex-1">
                         <div className="text-sm font-medium">{a.label}</div>
-                        <div className="text-[11px] text-slate-400">
+                        <div className="break-words text-[11px] text-slate-400">
                           用户名：{users.find(u => u.id === a.id)?.username || '—'} · 账号名：{a.label} · 账号 id：{a.id}
                         </div>
                       </div>
-                      <div className="flex gap-2">
-                        <button className="btn py-1 text-xs" onClick={() => {
+                      <div className="flex flex-wrap items-center justify-end gap-2">
+                        <button className="btn shrink-0 whitespace-nowrap py-1 text-xs" onClick={() => {
                           const label = window.prompt('显示名：', a.label)
                           if (label) void action('/api/v1/accounts/update', { id: a.id, label })
                         }}>改名</button>
-                        <div className="flex items-center gap-2 rounded-xl border border-slate-200 px-2.5 py-1">
-                          <span className="text-[11px] text-slate-500">{a.disabled ? '已停用' : '已启用'}</span>
+                        <div className="flex shrink-0 items-center gap-2 rounded-xl border border-slate-200 px-2.5 py-1">
+                          <span className="whitespace-nowrap text-[11px] text-slate-500">{a.disabled ? '已停用' : '已启用'}</span>
                           <Switch label={a.disabled ? '启用抓取器账号' : '停用抓取器账号'} checked={!a.disabled}
                             disabled={!a.disabled && accounts.filter(x => !x.disabled).length <= 1}
                             title={!a.disabled && accounts.filter(x => !x.disabled).length <= 1 ? '至少要保留一个在用账号' : undefined}
                             onChange={v => toggleAccountState(a, v)} />
                         </div>
-                        <button className="btn btn-danger py-1 text-xs" onClick={() => {
+                        <button className="btn btn-danger shrink-0 whitespace-nowrap py-1 text-xs" onClick={() => {
                           if (window.confirm(`删除账号 ${a.id}？`)) void action('/api/v1/accounts/remove', { id: a.id }, '账号已删除')
                         }}>删除</button>
                       </div>
