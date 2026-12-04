@@ -1118,11 +1118,51 @@ def invites_mine(request: Request):
 
 @app.post("/api/v1/invite/join")
 def invite_join(request: Request, body: dict = Body(default={})):
+    """兼容旧客户端：凭码直接入组。新版前端走 /invite/request 走确认流程。"""
     u = require_user(request)
     gid, msg = HUB.auth.join_invite(body.get("code") or "", u["id"])
     if gid:
         ensure_scraper_account(u["id"], u["username"])  # 老成员入组后也能自助绑定
     return ok({"group_id": gid, "message": msg}) if gid else fail(400, msg)
+
+
+@app.post("/api/v1/invite/request")
+def invite_request(request: Request, body: dict = Body(default={})):
+    """凭邀请码发起入群申请：群码由本人申请，个人码由群方拉人，都需对方确认。"""
+    u = require_user(request)
+    req, msg = HUB.auth.request_join(
+        body.get("code") or "", u["id"], body.get("group_id") or "")
+    return ok({"request": req, "message": msg}) if req else fail(400, msg)
+
+
+@app.get("/api/v1/join-requests")
+def join_requests(request: Request):
+    u = require_user(request)
+    return ok(HUB.auth.list_join_requests(u["id"]))
+
+
+@app.post("/api/v1/join-request/resolve")
+def join_request_resolve(request: Request, body: dict = Body(default={})):
+    u = require_user(request)
+    accept = boolish(body.get("accept"))
+    success, msg = HUB.auth.resolve_join_request(body.get("id"), u["id"], accept)
+    if success and accept:
+        r = HUB.auth.db.execute("SELECT applicant_id FROM join_requests WHERE id=?",
+                                (body.get("id"),)).fetchone()
+        if r:
+            target = HUB.auth.user(r["applicant_id"])
+            if target:
+                ensure_scraper_account(target["id"], target["username"])
+    return ok({"message": msg}) if success else fail(400, msg)
+
+
+@app.post("/api/v1/groups/create")
+def group_create(request: Request, body: dict = Body(default={})):
+    """个人创建群组，创建后自动成为组长。"""
+    u = require_user(request)
+    success, msg = HUB.auth.create_group_for_user(
+        u["id"], body.get("id") or "", body.get("name") or "")
+    return ok({"message": msg}) if success else fail(400, msg)
 
 
 @app.post("/api/v1/groups/share")

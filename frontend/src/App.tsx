@@ -4,13 +4,13 @@ import PlatformMark from './components/PlatformMark'
 import { LoginVerification } from './components/LoginVerification'
 import { ADMIN_URL, API_BASE, api, fmtTime, platformName, post } from './lib/api'
 import type {
-  GroupMember, Invite, Me, Member, Note, NotifyPrefs, Parcel,
+  GroupMember, Invite, JoinRequest, JoinRequests, Me, Member, Note, NotifyPrefs, Parcel,
   BindAccount, User, UserGroup, Version,
 } from './types'
 
 type Tab = 'pending' | 'picked' | 'groups' | 'notes' | 'accounts' | 'me'
 type QrState = { account: string; platform: string; state: string; message: string; url: string; secure: boolean; ts: number; assist?: boolean }
-type FormKind = 'cookie' | 'join' | 'invite' | 'personal-invite' | 'message' | 'settings' | 'notify' | 'profile' | 'member' | 'transfer' | 'leave' | 'delete' | 'unbind' | 'manual' | 'location'
+type FormKind = 'cookie' | 'join' | 'invite' | 'personal-invite' | 'requests' | 'create-group' | 'message' | 'settings' | 'notify' | 'profile' | 'member' | 'transfer' | 'leave' | 'delete' | 'unbind' | 'manual' | 'location'
 type NotifyChannel = 'bark' | 'email' | 'telegram' | 'wecom' | 'dingtalk' | 'webhook'
 
 const PAGE_SIZE = 8
@@ -435,6 +435,10 @@ export default function App() {
   const [newMemberPw, setNewMemberPw] = useState('')
   const [userGroups, setUserGroups] = useState<UserGroup[]>([])
   const [invites, setInvites] = useState<Invite[]>([])
+  const [joinRequests, setJoinRequests] = useState<JoinRequests>({ incoming: [], outgoing: [] })
+  const [pullGroup, setPullGroup] = useState('')
+  const [newGroupId, setNewGroupId] = useState('')
+  const [newGroupName, setNewGroupName] = useState('')
   const [notes, setNotes] = useState<Note[]>([])
   const [noteQuery, setNoteQuery] = useState('')
   const [notePage, setNotePage] = useState(1)
@@ -487,6 +491,13 @@ export default function App() {
   const loadInvites = useCallback(async () => {
     try { setInvites((await api<{ invites: Invite[] }>('/api/v1/invites')).invites || []) }
     catch { setInvites([]) }
+  }, [])
+
+  const loadJoinRequests = useCallback(async () => {
+    try {
+      const data = await api<JoinRequests>('/api/v1/join-requests')
+      setJoinRequests({ incoming: data.incoming || [], outgoing: data.outgoing || [] })
+    } catch { setJoinRequests({ incoming: [], outgoing: [] }) }
   }, [])
 
   const loadNotes = useCallback(async (gid = '', page = notePageRef.current) => {
@@ -633,9 +644,9 @@ export default function App() {
         setAccounts([]); setQrToken('')
         setAccountError('绑定服务暂不可用，扫码 / Cookie 入口暂时不能操作')
       }
-      void loadInvites(); void loadNotes(scope)
+      void loadInvites(); void loadJoinRequests(); void loadNotes(scope)
     } catch { /* api() 已处理 401 */ }
-  }, [loadChallenge, loadInvites, loadNotes])
+  }, [loadChallenge, loadInvites, loadJoinRequests, loadNotes])
 
   const loadMembers = useCallback(async () => {
     try {
@@ -732,8 +743,10 @@ export default function App() {
     location.hash = `#/form/${kind}${query}`
     setFormHash(location.hash)
     if (kind === 'invite' || kind === 'personal-invite') void loadInvites()
-    if ((kind === 'invite' || kind === 'personal-invite') && params?.group) setInviteGroup(params.group)
-    if (kind === 'personal-invite' && !params?.group && userGroups.length === 1) setInviteGroup(userGroups[0].id)
+    if (kind === 'invite' && params?.group) setInviteGroup(params.group)
+    if (kind === 'requests') void loadJoinRequests()
+    if (kind === 'create-group') { setNewGroupId(''); setNewGroupName('') }
+    if (kind === 'join' && userGroups.length === 1) setPullGroup(userGroups[0].id)
     if (kind === 'message') {
       const groups = isAdmin ? (me?.groups || []) : userGroups
       const wanted = params?.group
@@ -1023,18 +1036,40 @@ export default function App() {
   }
 
   async function createInvite(kind: 'group' | 'personal', gid: string) {
-    if (!gid) { notify('请先选择家庭组', 'error'); return }
+    if (kind === 'group' && !gid) { notify('请先选择家庭组', 'error'); return }
     try {
       const j: any = await post('/api/v1/invite/create', { kind, group_id: gid })
       notify(`邀请码已生成：${j.invite?.code || ''}`)
-      await loadInvites(); await load()
+      await loadInvites()
     } catch (e: any) { notify(`失败：${e.message}`) }
   }
 
-  async function joinGroup() {
+  async function requestJoin() {
+    const code = joinCode.trim().toUpperCase()
+    if (!code) { notify('请填写邀请码', 'error'); return }
     try {
-      const j: any = await post('/api/v1/invite/join', { code: joinCode.trim().toUpperCase() })
-      notify(j.message || '已加入群组'); setJoinCode(''); closeForm(); await load()
+      const j: any = await post('/api/v1/invite/request', { code, group_id: pullGroup })
+      notify(j.message || '申请已提交，等待对方确认')
+      setJoinCode(''); await loadJoinRequests(); await load()
+    } catch (e: any) { notify(`失败：${e.message}`) }
+  }
+
+  async function resolveRequest(req: JoinRequest, accept: boolean) {
+    try {
+      const j: any = await post('/api/v1/join-request/resolve', { id: req.id, accept })
+      notify(j.message || (accept ? '已同意' : '已拒绝'))
+      await loadJoinRequests(); await load()
+    } catch (e: any) { notify(`失败：${e.message}`) }
+  }
+
+  async function createGroup() {
+    const gid = newGroupId.trim().toLowerCase()
+    const name = newGroupName.trim()
+    if (!gid || !name) { notify('请填写群组 ID 和名称', 'error'); return }
+    try {
+      const j: any = await post('/api/v1/groups/create', { id: gid, name })
+      notify(j.message || '群组已创建，你已成为组长')
+      setNewGroupId(''); setNewGroupName(''); closeForm(); await load()
     } catch (e: any) { notify(`失败：${e.message}`) }
   }
 
@@ -1451,9 +1486,17 @@ export default function App() {
                     <h2 className="mt-1.5 text-lg font-semibold tracking-tight text-slate-900">我的群组</h2>
                     <p className="mt-1 text-xs leading-relaxed text-slate-500">一个人可以加入多个家庭；关闭共享后，你的取件码不会出现在该组看板。</p>
                   </div>
-                  <button className="btn btn-accent py-1.5 text-xs" onClick={() => openForm('join')}>
-                    <Icon name="plus" className="h-3.5 w-3.5" />凭邀请码入组
-                  </button>
+                  <div className="flex flex-wrap gap-2">
+                    <button className="btn py-1.5 text-xs" onClick={() => openForm('create-group')}>
+                      <Icon name="plus" className="h-3.5 w-3.5" />创建群组
+                    </button>
+                    <button className="btn py-1.5 text-xs" onClick={() => openForm('requests')}>
+                      <Icon name="ticket" className="h-3.5 w-3.5" />待我确认{joinRequests.incoming.length > 0 ? ` (${joinRequests.incoming.length})` : ''}
+                    </button>
+                    <button className="btn btn-accent py-1.5 text-xs" onClick={() => openForm('join')}>
+                      <Icon name="plus" className="h-3.5 w-3.5" />凭邀请码入组
+                    </button>
+                  </div>
                 </div>
                 <div className="mt-5 space-y-2.5">
                   {userGroups.map(g => (
@@ -1496,7 +1539,11 @@ export default function App() {
                       </div>
                     </div>
                   ))}
-                  {userGroups.length === 0 && <p className="py-8 text-center text-xs text-slate-500">还没有加入任何群组，可用邀请码加入。</p>}
+                  {userGroups.length === 0 && (
+                    <div className="py-8 text-center text-xs text-slate-500">
+                      还没有加入任何群组。可用邀请码申请加入，或点上方「创建群组」自己建一个。
+                    </div>
+                  )}
                 </div>
               </div>
 
@@ -1839,8 +1886,14 @@ export default function App() {
               <div className="card p-5 sm:p-6">
                 <h2 className="text-sm font-semibold text-slate-900">快捷操作</h2>
                 <div className="mt-4 space-y-2">
+                  <button className="surface flex w-full items-center gap-3 p-3 text-left text-sm text-slate-700" onClick={() => openForm('requests')}>
+                    <Icon name="ticket" className="h-4 w-4 text-indigo-600" />待我确认的入群申请{joinRequests.incoming.length > 0 ? ` (${joinRequests.incoming.length})` : ''}
+                  </button>
                   <button className="surface flex w-full items-center gap-3 p-3 text-left text-sm text-slate-700" onClick={() => openForm('join')}>
-                    <Icon name="ticket" className="h-4 w-4 text-indigo-600" />用邀请码加入新家庭组
+                    <Icon name="ticket" className="h-4 w-4 text-indigo-600" />用邀请码申请加入群组
+                  </button>
+                  <button className="surface flex w-full items-center gap-3 p-3 text-left text-sm text-slate-700" onClick={() => openForm('create-group')}>
+                    <Icon name="plus" className="h-4 w-4 text-indigo-600" />创建自己的群组
                   </button>
                   <button className="surface flex w-full items-center gap-3 p-3 text-left text-sm text-slate-700" onClick={() => setTab('groups')}>
                     <Icon name="users" className="h-4 w-4 text-indigo-600" />管理我的群组与共享设置
@@ -1857,7 +1910,7 @@ export default function App() {
                     <div className="eyebrow">Personal invite</div>
                     <h2 className="mt-1.5 text-base font-semibold text-slate-900">个人邀请码</h2>
                     <p className="mt-1 text-xs leading-relaxed text-slate-500">
-                      组内只有你一人时，可用个人邀请码邀请第二位家人；对方加入后你会自动成为组长。群邀请码仍在「我的群组」中管理。
+                      无需入组即可生成。把码发给某个群的管理者，对方把你拉进群时需要你确认才会生效。群邀请码仍在「我的群组」中管理。
                     </p>
                   </div>
                   <button className="btn btn-primary py-1.5 text-xs" onClick={() => openForm('personal-invite')}>
@@ -1870,7 +1923,7 @@ export default function App() {
                       <div key={inv.code} className="surface flex flex-wrap items-center gap-3 p-3">
                         <span className="font-mono text-lg font-semibold tracking-widest text-slate-900">{inv.code}</span>
                         <span className="badge bg-amber-50 text-amber-700">个人邀请</span>
-                        <span className="text-xs text-slate-400">{groupName(inv.group_id)}</span>
+                        <span className="text-xs text-slate-400">发给群管理者拉你入群</span>
                         <span className={`ml-auto text-xs ${inv.seconds_left < 60 ? 'text-rose-600' : 'text-slate-500'}`}>
                           剩余 {Math.floor(inv.seconds_left / 60)}:{String(inv.seconds_left % 60).padStart(2, '0')}
                         </span>
@@ -2064,7 +2117,7 @@ export default function App() {
 
       {formKind && (
         <FormPage onClose={closeForm}
-          title={({ cookie: 'Cookie 导入', join: '凭邀请码入组', invite: '生成群邀请码', 'personal-invite': '生成个人邀请码', message: '写留言',
+          title={({ cookie: 'Cookie 导入', join: '凭邀请码入组', invite: '生成群邀请码', 'personal-invite': '生成个人邀请码', requests: '入群申请确认', 'create-group': '创建群组', message: '写留言',
             settings: '个人设置', notify: '提醒设置', profile: '资料与密码', member: '添加组员', transfer: '转让组长',
             leave: '退出群组', delete: '申请销户', unbind: '解除平台绑定', manual: '录入取件码',
             location: '修改存放点' } as Record<string, string>)[formKind] || '表单'}
@@ -2147,18 +2200,85 @@ export default function App() {
 
             {formKind === 'join' && (
               <>
-                <Field label="邀请码" hint="群邀请码由组长或管理员生成；个人邀请码由组内成员生成。有效期 15 分钟。">
+                <p className="rounded-xl bg-indigo-50 px-3 py-2.5 text-xs leading-relaxed text-indigo-800">
+                  群邀请码：填码后提交申请，等待群方确认。个人邀请码：由群方使用，填对方给你的码并选择你的群组，等待对方本人确认。有效期 15 分钟。
+                </p>
+                <Field label="邀请码">
                   <input className="input font-mono uppercase tracking-widest" value={joinCode}
                     onChange={e => setJoinCode(e.target.value)} placeholder="如 A1B2C3D4" />
                 </Field>
-                <button className="btn btn-accent w-full" onClick={() => void joinGroup()}>申请加入群组</button>
+                {userGroups.length > 0 && (
+                  <Field label="我的群组（个人邀请码拉人时必填）"
+                    hint="填群邀请码时可留空；填个人邀请码时选择要把对方拉进哪个群。">
+                    <select className="input" value={pullGroup} onChange={e => setPullGroup(e.target.value)}>
+                      <option value="">不选择</option>
+                      {userGroups.map(g => <option key={g.id} value={g.id}>{g.name}</option>)}
+                    </select>
+                  </Field>
+                )}
+                <button className="btn btn-accent w-full" onClick={() => void requestJoin()}>提交申请</button>
+              </>
+            )}
+
+            {formKind === 'requests' && (
+              <>
+                <p className="rounded-xl bg-indigo-50 px-3 py-2.5 text-xs leading-relaxed text-indigo-800">
+                  需要你确认的申请：群方确认别人入群、或个人确认别人拉你入群。确认后才会真正加入。
+                </p>
+                <div className="space-y-2">
+                  {joinRequests.incoming.map(req => (
+                    <div key={req.id} className="surface p-3">
+                      <div className="text-sm text-slate-800">{req.text}</div>
+                      <div className="mt-1 text-[11px] text-slate-400">
+                        {req.kind === 'apply' ? '对方申请加入你的群' : '对方想把你拉入群组'} · {fmtTime(req.created_at || null)}
+                      </div>
+                      <div className="mt-3 flex gap-2">
+                        <button className="btn btn-primary py-1.5 text-xs" onClick={() => void resolveRequest(req, true)}>确认同意</button>
+                        <button className="btn py-1.5 text-xs" onClick={() => void resolveRequest(req, false)}>拒绝</button>
+                      </div>
+                    </div>
+                  ))}
+                  {joinRequests.incoming.length === 0 && (
+                    <p className="rounded-xl border border-dashed border-slate-300 bg-slate-50/60 px-4 py-6 text-center text-xs text-slate-500">
+                      没有需要你确认的申请。
+                    </p>
+                  )}
+                </div>
+                {joinRequests.outgoing.length > 0 && (
+                  <div className="mt-5 border-t border-slate-100 pt-4">
+                    <h3 className="text-xs font-semibold text-slate-700">我发起的申请（等待对方确认）</h3>
+                    <div className="mt-2 space-y-2">
+                      {joinRequests.outgoing.map(req => (
+                        <div key={req.id} className="surface flex items-center gap-2 p-3 text-xs text-slate-600">
+                          <span className="badge bg-amber-50 text-amber-700">待确认</span>
+                          <span>{req.text}</span>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
+              </>
+            )}
+
+            {formKind === 'create-group' && (
+              <>
+                <p className="rounded-xl bg-indigo-50 px-3 py-2.5 text-xs leading-relaxed text-indigo-800">
+                  创建群组后你自动成为组长。ID 只能用 2-24 位小写字母、数字或下划线，创建后不可修改。
+                </p>
+                <Field label="群组 ID" hint="例如 home、my_family，唯一不可重复。">
+                  <input className="input" value={newGroupId} onChange={e => setNewGroupId(e.target.value)} placeholder="my_family" />
+                </Field>
+                <Field label="群组名称">
+                  <input className="input" value={newGroupName} onChange={e => setNewGroupName(e.target.value)} placeholder="我的家" />
+                </Field>
+                <button className="btn btn-accent w-full" onClick={() => void createGroup()}>创建群组并成为组长</button>
               </>
             )}
 
             {formKind === 'invite' && (
               <>
                 <p className="rounded-xl bg-indigo-50 px-3 py-2.5 text-xs leading-relaxed text-indigo-800">
-                  群邀请码由已获授权的组长或管理员生成，任何成员凭码都能加入该家庭组。个人邀请码已移到「个人中心 → 个人设置」。
+                  群邀请码由已获授权的组长或管理员生成。对方凭码提交申请后，需要你或其他群成员在「待我确认」里点同意，才会真正加入。
                 </p>
                 <Field label="所属群组">
                   <select className="input" value={inviteGroup} onChange={e => setInviteGroup(e.target.value)}>
@@ -2183,15 +2303,9 @@ export default function App() {
             {formKind === 'personal-invite' && (
               <>
                 <p className="rounded-xl bg-amber-50 px-3 py-2.5 text-xs leading-relaxed text-amber-800">
-                  个人邀请码只能由「组内还没有其他成员」的成员生成；对方加入后你会自动成为组长。若你还没有家庭组，请先凭群邀请码入组或联系管理员分配。
+                  任何人都能生成个人邀请码，无需先加入群组。把码发给某个群的管理者，对方选择把你拉进他的群后，会等你在这里确认才会真正加入。
                 </p>
-                <Field label="所属群组" hint="个人邀请码仅在你只加入了一个组、且组内暂无其他成员时可用。">
-                  <select className="input" value={inviteGroup} onChange={e => setInviteGroup(e.target.value)}>
-                    <option value="">请选择群组</option>
-                    {userGroups.map(g => <option key={g.id} value={g.id}>{g.name}</option>)}
-                  </select>
-                </Field>
-                <button className="btn btn-accent w-full" onClick={() => void createInvite('personal', inviteGroup)}>生成个人邀请码（旧码立即失效）</button>
+                <button className="btn btn-accent w-full" onClick={() => void createInvite('personal', '')}>生成个人邀请码（旧码立即失效）</button>
                 <div className="space-y-2 border-t border-slate-100 pt-4">
                   {invites.filter(inv => inv.kind === 'personal').map(inv => (
                     <div key={inv.code} className="surface flex flex-wrap items-center gap-3 p-3">

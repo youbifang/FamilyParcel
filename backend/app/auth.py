@@ -526,6 +526,7 @@ class Auth:
         self.db.execute("UPDATE memberships SET group_id=? WHERE group_id=?", (move_to, gid))
         self.db.execute("UPDATE users SET group_id=? WHERE group_id=?", (move_to, gid))
         self.db.execute("UPDATE packages SET group_id=? WHERE group_id=?", (move_to, gid))
+        self.db.execute("DELETE FROM join_requests WHERE group_id=?", (gid,))
         self.db.execute("DELETE FROM groups WHERE id=?", (gid,))
         self.db.commit()
         return True, "已删除组，成员与数据已移至默认组"
@@ -612,35 +613,29 @@ class Auth:
         return secrets.token_hex(4).upper()
 
     def create_invite(self, kind: str, gid: str, creator: str) -> tuple[dict | None, str]:
+        """群邀请码绑定某组、群方发起；个人邀请码只绑定本人、无需入组、群方用来拉人。"""
         if kind not in ("group", "personal"):
             return None, "邀请码类型不正确"
         u = self.user(creator)
         if not u:
             return None, "账号不存在"
-        if not gid:
-            return None, ("还没有加入家庭组，请先凭群邀请码入组或联系管理员分配"
-                          if kind == "personal" else "请先选择要邀请的家庭组")
-        if not self.is_member(creator, gid):
-            return None, "你不在这个组里"
         if kind == "group":
+            if not gid:
+                return None, "请先选择要邀请的家庭组"
+            if u["role"] != "admin" and not self.is_member(creator, gid):
+                return None, "你不在这个组里"
             g = self.db.execute(
                 "SELECT leader_id,leader_can_invite FROM groups WHERE id=?", (gid,)).fetchone()
             if not (u["role"] == "admin" or
                     (g and g["leader_id"] == creator and g["leader_can_invite"])):
                 return None, "只有已获管理员授权的组长或管理员能生成群邀请码"
         else:
-            groups = self.user_group_ids(creator)
-            if len(groups) != 1:
-                return None, "个人邀请码仅在只加入一个组时可用"
-            others = self.db.execute(
-                "SELECT COUNT(*) c FROM memberships WHERE group_id=? AND user_id<>?",
-                (gid, creator)).fetchone()["c"]
-            if others:
-                return None, "组内已有其他成员时不能用个人邀请码"
+            # 个人邀请码：任何人（哪怕没入组）都能生成，代表「别人凭此码可拉我入群」。
+            # 目标群由拉人的群方在发起时选择，最终还需要本人确认。
+            gid = ""
         now = time.time()
         self.db.execute(
-            "DELETE FROM invites WHERE kind=? AND group_id=? AND creator_id=?",
-            (kind, gid, creator))
+            "DELETE FROM invites WHERE kind=? AND creator_id=?", (kind, creator))
         code = self._new_code()
         while self.db.execute("SELECT 1 FROM invites WHERE code=?", (code,)).fetchone():
             code = self._new_code()
@@ -653,13 +648,13 @@ class Auth:
 
     def list_invites(self, uid: str) -> list[dict]:
         now = time.time()
-        u = self.user(uid)
         rows = self.db.execute(
             "SELECT * FROM invites WHERE creator_id=? AND expires_at>? ORDER BY expires_at",
             (uid, now)).fetchall()
         out = []
         for r in rows:
-            if u["role"] != "admin" and not self.is_member(uid, r["group_id"]):
+            # 个人邀请码不绑定群组， creator 本人即可见；群邀请码仍需在组内。
+            if r["kind"] != "personal" and not self.is_member(uid, r["group_id"]):
                 continue
             out.append({"code": r["code"], "kind": r["kind"], "group_id": r["group_id"],
                         "expires_at": r["expires_at"],
@@ -689,6 +684,134 @@ class Auth:
         self.db.execute("DELETE FROM invites WHERE code=?", (code,))
         self.db.commit()
         return gid, msg
+
+    # ---- 入群申请 / 双向确认
+    def request_join(self, code: str, uid: str, target_gid: str = "") -> tuple[dict | None, str]:
+        """凭邀请码发起入群申请，不直接入组。
+
+        - 群邀请码：本人申请加入该群，等待群方确认（kind=apply）。
+        - 个人邀请码：群方用它拉人，target_gid 指定目标群，等待被拉者本人确认（kind=invite）。
+        """
+        code = (code or "").strip().upper()
+        r = self.db.execute("SELECT * FROM invites WHERE code=?", (code,)).fetchone()
+        if not r or r["expires_at"] < time.time():
+            return None, "邀请码不存在或已过期（15 分钟有效）"
+        u = self.user(uid)
+        if not u:
+            return None, "账号不存在"
+        if r["kind"] == "group":
+            gid = r["group_id"]
+            if not self.db.execute("SELECT 1 FROM groups WHERE id=?", (gid,)).fetchone():
+                return None, "邀请码对应的群组已不存在"
+            if self.is_member(uid, gid):
+                return None, "你已经在这个组里了"
+            kind, applicant, sponsor = "apply", uid, uid
+        else:
+            # 个人邀请码：拉人方必须属于目标群，被拉的是邀请码主人。
+            gid = (target_gid or "").strip()
+            if not gid:
+                return None, "请先选择要邀请对方加入的群组"
+            if not self.is_member(uid, gid):
+                return None, "你不在这个组里，不能拉人入组"
+            applicant = r["creator_id"]
+            if applicant == uid:
+                return None, "不能用自己的个人邀请码拉自己"
+            if self.is_member(applicant, gid):
+                return None, "对方已经在这个组里了"
+            kind, sponsor = "invite", uid
+        dup = self.db.execute(
+            "SELECT 1 FROM join_requests WHERE kind=? AND group_id=? AND applicant_id=? "
+            "AND sponsor_id=? AND status='pending'",
+            (kind, gid, applicant, sponsor)).fetchone()
+        if dup:
+            return None, "已有相同申请等待确认，请勿重复提交"
+        cur = self.db.execute(
+            "INSERT INTO join_requests(kind,group_id,applicant_id,sponsor_id,status,created_at) "
+            "VALUES(?,?,?,?,?,?)", (kind, gid, applicant, sponsor, "pending", now_iso()))
+        self.db.commit()
+        g = self.db.execute("SELECT name FROM groups WHERE id=?", (gid,)).fetchone()
+        return {"id": cur.lastrowid, "kind": kind, "group_id": gid,
+                "group_name": g["name"] if g else gid,
+                "applicant_id": applicant, "sponsor_id": sponsor,
+                "status": "pending"}, "申请已提交，等待确认"
+
+    def list_join_requests(self, uid: str) -> dict:
+        """返回待我确认的申请与我发起的申请。"""
+        rows = self.db.execute(
+            "SELECT * FROM join_requests WHERE status='pending' ORDER BY id DESC").fetchall()
+        incoming, outgoing = [], []
+        for r in rows:
+            group = self.db.execute("SELECT name FROM groups WHERE id=?", (r["group_id"],)).fetchone()
+            applicant = self.user(r["applicant_id"])
+            sponsor = self.user(r["sponsor_id"])
+            item = {
+                "id": r["id"], "kind": r["kind"], "group_id": r["group_id"],
+                "group_name": group["name"] if group else r["group_id"],
+                "applicant_id": r["applicant_id"],
+                "applicant_name": applicant["username"] if applicant else r["applicant_id"],
+                "sponsor_id": r["sponsor_id"],
+                "sponsor_name": sponsor["username"] if sponsor else r["sponsor_id"],
+                "created_at": r["created_at"], "status": r["status"],
+            }
+            if r["kind"] == "apply":
+                # 申请入群：群内成员或管理员可决定是否放行。
+                can_confirm = self.is_member(uid, r["group_id"])
+                item["text"] = f"{item['applicant_name']} 申请加入「{item['group_name']}」"
+            else:
+                # 拉人入群：只有被拉者本人能决定是否接受。
+                can_confirm = uid == r["applicant_id"]
+                item["text"] = f"{item['sponsor_name']} 邀请你加入「{item['group_name']}」"
+            if can_confirm:
+                item["direction"] = "in"
+                incoming.append(item)
+            elif uid in (r["applicant_id"], r["sponsor_id"]):
+                item["direction"] = "out"
+                outgoing.append(item)
+        return {"incoming": incoming, "outgoing": outgoing}
+
+    def resolve_join_request(self, req_id, uid: str, accept: bool) -> tuple[bool, str]:
+        try:
+            rid = int(req_id)
+        except (TypeError, ValueError):
+            return False, "申请编号不正确"
+        r = self.db.execute("SELECT * FROM join_requests WHERE id=?", (rid,)).fetchone()
+        if not r or r["status"] != "pending":
+            return False, "申请不存在或已处理"
+        if r["kind"] == "apply":
+            if not self.is_member(uid, r["group_id"]):
+                return False, "只有该群成员能确认入群申请"
+        elif uid != r["applicant_id"]:
+            return False, "只有被邀请者本人能确认是否加入"
+        if not accept:
+            self.db.execute("UPDATE join_requests SET status='rejected',resolved_at=? WHERE id=?",
+                            (now_iso(), rid))
+            self.db.commit()
+            return True, "已拒绝该申请"
+        ok, msg = self.add_membership(r["applicant_id"], r["group_id"],
+                                      primary=not self.user_group_ids(r["applicant_id"]))
+        if not ok:
+            return False, msg
+        self.db.execute("UPDATE join_requests SET status='accepted',resolved_at=? WHERE id=?",
+                        (now_iso(), rid))
+        self.db.commit()
+        g = self.db.execute("SELECT name FROM groups WHERE id=?", (r["group_id"],)).fetchone()
+        return True, f"已加入「{g['name'] if g else r['group_id']}」"
+
+    def create_group_for_user(self, uid: str, gid: str, name: str) -> tuple[bool, str]:
+        """个人创建群组，创建者自动成为该组组长。"""
+        u = self.user(uid)
+        if not u:
+            return False, "账号不存在"
+        ok, msg = self.create_group(gid, name)
+        if not ok:
+            return False, msg
+        gid = (gid or "").strip().lower()
+        self.db.execute("UPDATE groups SET leader_id=? WHERE id=?", (uid, gid))
+        self.add_membership(uid, gid, primary=not self.user_group_ids(uid))
+        if u["role"] == "user":
+            self.db.execute("UPDATE users SET role='leader' WHERE id=?", (uid,))
+        self.db.commit()
+        return True, "群组已创建，你已成为组长"
 
     # ---- 组长
     def set_group_leader(self, gid: str, uid: str) -> tuple[bool, str]:
@@ -1106,6 +1229,8 @@ class Auth:
         self.db.execute("DELETE FROM sessions WHERE user_id=?", (uid,))
         self.db.execute("DELETE FROM memberships WHERE user_id=?", (uid,))
         self.db.execute("DELETE FROM invites WHERE creator_id=?", (uid,))
+        self.db.execute("DELETE FROM join_requests WHERE applicant_id=? OR sponsor_id=?",
+                        (uid, uid))
         self.db.execute("DELETE FROM notify_prefs WHERE user_id=?", (uid,))
         self.db.execute("DELETE FROM notes WHERE from_id=? OR to_id=?", (uid, uid))
         if deep:

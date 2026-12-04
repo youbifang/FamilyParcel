@@ -293,6 +293,25 @@ AUTH_TABLES: tuple[Table, ...] = (
         indexes=(("idx_invites_expires", ("expires_at",)),),
     ),
     Table(
+        # 入群申请：群邀请码由个人申请、群方确认；个人邀请码由群方拉人、本人确认。
+        name="join_requests",
+        columns=(
+            _c("id", "integer", autoincrement=True),
+            _c("kind", length=16, nullable=False),        # apply=个人申请入群 / invite=群方拉人
+            _c("group_id", length=64, nullable=False),
+            _c("applicant_id", length=64, nullable=False), # 想入群的人
+            _c("sponsor_id", length=64, nullable=False),   # 发起方（申请本人 / 拉人的群成员）
+            _c("status", length=16, nullable=False, default="pending"),  # pending/accepted/rejected
+            _c("created_at", length=64, nullable=False),
+            _c("resolved_at", length=64),
+        ),
+        primary_key=("id",),
+        indexes=(
+            ("idx_joinreq_group_status", ("group_id", "status")),
+            ("idx_joinreq_applicant", ("applicant_id", "status")),
+        ),
+    ),
+    Table(
         name="notes",
         columns=(
             _c("id", "integer", autoincrement=True),

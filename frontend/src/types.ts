@@ -48,6 +48,23 @@ export type Invite = {
   seconds_left: number
 }
 
+export type JoinRequest = {
+  id: number
+  kind: 'apply' | 'invite'
+  group_id: string
+  group_name: string
+  applicant_id: string
+  applicant_name: string
+  sponsor_id: string
+  sponsor_name: string
+  text: string
+  created_at: string
+  status: string
+  direction?: 'in' | 'out'
+}
+
+export type JoinRequests = { incoming: JoinRequest[]; outgoing: JoinRequest[] }
+
 export type Note = {
   id: number
   group_id: string

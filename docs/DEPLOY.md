@@ -46,7 +46,7 @@ Check status and logs:
 ```bash
 docker ps --filter name=familyparcel
 docker logs -f familyparcel
-curl http://127.0.0.1:8793/health    # {"version":"4.7.3", ...}
+curl http://127.0.0.1:8793/health    # {"version":"4.7.4", ...}
 ```
 
 ### 2.2 Docker Compose (recommended for long-running installs)
@@ -186,7 +186,7 @@ tail -f dump/run.log
 Ready when `启动 run_scrapers` appears and health checks pass:
 
 ```bash
-curl http://127.0.0.1:8793/health    # {"version":"4.7.3", ...}
+curl http://127.0.0.1:8793/health    # {"version":"4.7.4", ...}
 curl http://127.0.0.1:8791/health    # {"ok": true}
 ```
 

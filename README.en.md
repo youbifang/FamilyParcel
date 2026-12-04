@@ -17,7 +17,7 @@ In many households, pickup codes are scattered across everyone's phones — one 
 - **Proactive notifications**: new arrivals, long-pending pickups and family notes pushed through each person's own configured channels;
 - **QR + assisted verification**: when a slider / SMS / voice challenge appears, watch the collector's browser live in the frontend and complete it yourself.
 
-Current version: **4.7.3**. Designed for a home NAS, soft router, or any always-on Linux host.
+Current version: **4.7.4**. Designed for a home NAS, soft router, or any always-on Linux host.
 
 ---
 
@@ -102,7 +102,7 @@ docker compose down                          # stop/remove container, keep ./dat
 - In single-image / fnOS installs the admin "Server Port" card is read-only: it shows the external access port and the fixed internal port 8793. Change the host port via `-p`, or in fnOS via "Settings → Access Port" (the system checks port availability);
 - Default user `admin`, default password `admin`. **The first frontend login forces a password change (at least 6 characters); use the new password for the admin panel**;
 - Add family members in the admin panel with roles (Admin / Leader / Member). Each member binds Taobao / Pinduoduo / JD under frontend "Platform Accounts" — QR login, cookie import or assisted verification; configure and test notification channels under "Personal Settings → Notifications";
-- Health check: `curl http://<YOUR_IP>:8793/health` should return `{"version":"4.7.3", ...}`. Binding triggers an immediate scrape, then collection runs every 15 minutes.
+- Health check: `curl http://<YOUR_IP>:8793/health` should return `{"version":"4.7.4", ...}`. Binding triggers an immediate scrape, then collection runs every 15 minutes.
 
 > Bridge networking is enough for the single image; collector port 8791 is internal-only — never expose it publicly. For backup, upgrade/rollback and FAQ see the [Deployment Guide](docs/DEPLOY.md).
 

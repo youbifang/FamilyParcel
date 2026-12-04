@@ -67,20 +67,14 @@ class NoDefaultGroupTests(unittest.TestCase):
                                    privacy_owner="other")
         self.assertFalse(any(r["pickup_code"] == "7788" for r in others))
 
-    def test_personal_invite_requires_a_real_group(self):
+    def test_personal_invite_works_without_a_group(self):
+        # 个人邀请码不再依赖群组：没入组也能生成，用于被群方拉入。
         self.assertTrue(self.hub.auth.create_user("solo", "小索", "secret1", "user", "")[0])
         invite, msg = self.hub.auth.create_invite("personal", "", "solo")
-        self.assertIsNone(invite)
-        self.assertIn("还没有加入家庭组", msg)
-        # 建组后，单人组可以生成个人邀请码；对方加入后本人自动晋升组长。
-        self.assertTrue(self.hub.auth.create_group("home", "我的家")[0])
-        self.assertTrue(self.hub.auth.add_membership("solo", "home", primary=True)[0])
-        invite, msg = self.hub.auth.create_invite("personal", "home", "solo")
         self.assertTrue(invite, msg)
-        self.assertTrue(self.hub.auth.create_user("friend", "朋友", "secret1", "user", "")[0])
-        gid, msg = self.hub.auth.join_invite(invite["code"], "friend")
-        self.assertEqual(gid, "home")
-        self.assertEqual(self.hub.auth.user("solo")["role"], "leader")
+        self.assertEqual(invite["group_id"], "")
+        self.assertTrue(any(i["code"] == invite["code"]
+                            for i in self.hub.auth.list_invites("solo")))
 
     def test_group_invite_still_needs_authorization(self):
         self.assertTrue(self.hub.auth.create_group("home", "我的家")[0])
