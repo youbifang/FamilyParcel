@@ -201,7 +201,7 @@ def _walk(node: Any, out: list[dict]) -> None:
             _walk(v, out)
 
 
-def query_pickups(cookies: str, dump_dir=None) -> list[dict]:
+def query_pickups(cookies: str, dump_dir=None, account: str = "") -> list[dict]:
     LAST_STATE.update(ret_ok=False, ret="")
     trace = f"{int(time.time() * 1000)}-x{int(time.time() * 1000) % 100000}"
     root = mtop_call(cookies, {
@@ -222,11 +222,20 @@ def query_pickups(cookies: str, dump_dir=None) -> list[dict]:
         try:
             d = Path(dump_dir)
             d.mkdir(parents=True, exist_ok=True)
-            f = d / f"taobao_{time.strftime('%Y%m%d-%H%M%S')}.json"
+            # 文件名带账号前缀：多人共用时，身份提取（手机号）才不会串到别人身上。
+            prefix = f"{account}_taobao" if account else "taobao"
+            f = d / f"{prefix}_{time.strftime('%Y%m%d-%H%M%S')}.json"
             f.write_text(json.dumps({"ret": root.get("ret"), "data": root.get("data")},
                                     ensure_ascii=False, indent=1), encoding="utf-8")
-            for old_f in sorted(d.glob("taobao_*.json"))[:-10]:
+            # 新格式按账号各自保留最近 10 份；旧格式（无账号前缀）也继续收尾清理。
+            for old_f in sorted(d.glob(f"{prefix}_*.json"))[:-10]:
                 old_f.unlink(missing_ok=True)
+            if account:
+                for old_f in sorted(d.glob("taobao_*.json"))[:max(0, 10 - len(list(d.glob(f"{prefix}_*.json"))))]:
+                    try:
+                        old_f.unlink()
+                    except Exception:
+                        pass
         except Exception:
             pass
     # 去重（同码同单号）

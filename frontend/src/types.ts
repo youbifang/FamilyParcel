@@ -136,6 +136,10 @@ export type BindAccount = {
   cookie_names?: string[]
   cookie_preview?: string
   key_cookies?: string
+  /** 平台账号自身的昵称 / 账号名（淘宝 tracknick、京东 pin、拼多多用户 ID） */
+  nickname?: string
+  /** 平台账号绑定的手机号，通常为脱敏格式（如 130****9981） */
+  phone?: string
 }
 
 export type Version = { version: string; changelog: { version: string; date: string; note: string }[] }

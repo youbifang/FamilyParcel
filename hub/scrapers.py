@@ -830,7 +830,7 @@ class TaobaoScraper(Scraper):
             jar[c["name"]] = c["value"]
         cookies = "; ".join(f"{k}={v}" for k, v in jar.items())
         from taobao_api import LAST_STATE, query_pickups
-        pkgs = query_pickups(cookies, self.dump_dir)
+        pkgs = query_pickups(cookies, self.dump_dir, account=self.account)
         # 接口 SUCCESS 时，「0 件」是可信事实（而不是解析失败），
         # 只有此时才允许用「本次没出现」去推进/失效老件。
         return ScrapeResult(self.platform, True, pkgs, "",

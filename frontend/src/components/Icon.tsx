@@ -2,7 +2,7 @@ type IconName =
   | 'box' | 'refresh' | 'logout' | 'settings' | 'check' | 'undo' | 'link' | 'key'
   | 'close' | 'info' | 'users' | 'user' | 'plus' | 'trash' | 'shield' | 'home'
   | 'clock' | 'arrow' | 'sparkle' | 'layers' | 'pencil'
-  | 'message' | 'bell' | 'crown' | 'ticket' | 'eye' | 'eyeoff' | 'search'
+  | 'message' | 'bell' | 'crown' | 'ticket' | 'eye' | 'eyeoff' | 'search' | 'phone'
 
 const paths: Record<IconName, React.ReactNode> = {
   box: <><path d="M3 7.5 12 3l9 4.5v9L12 21l-9-4.5z" /><path d="m3 7.5 9 4.5 9-4.5M12 12v9" /></>,
@@ -33,6 +33,7 @@ const paths: Record<IconName, React.ReactNode> = {
   eye: <><path d="M2 12s3.5-6 10-6 10 6 10 6-3.5 6-10 6-10-6-10-6z" /><circle cx="12" cy="12" r="2.5" /></>,
   eyeoff: <><path d="M3 3l18 18" /><path d="M10.6 6.2A10.8 10.8 0 0 1 12 6c6.5 0 10 6 10 6a17 17 0 0 1-3.2 3.7M6.3 8.3A17 17 0 0 0 2 12s3.5 6 10 6a10 10 0 0 0 4-.8" /><path d="M9.5 9.5a3.5 3.5 0 0 0 5 5" /></>,
   search: <><circle cx="11" cy="11" r="6.5" /><path d="m16 16 4.5 4.5" /></>,
+  phone: <path d="M6.5 3.5h3l1.5 4-2 1.5a12 12 0 0 0 6 6l1.5-2 4 1.5v3a2 2 0 0 1-2.2 2A16.5 16.5 0 0 1 4.5 5.7a2 2 0 0 1 2-2.2z" />,
 }
 
 export default function Icon({ name, className = 'h-4 w-4' }: {

@@ -357,6 +357,8 @@ def _login_worker(cfg: dict, account: str, platform: str, gen: str = "",
         dump_dir = Path(cfg.get("dump_dir") or (HERE / "dump"))
         with sync_playwright() as pw:
             s = cls(account, state_dir, dump_dir)
+            # 让 wait_login 的排障判定写进统一日志（2026-12-05 协助登录卡住排查）。
+            s._log_diag = log
             # force=True（用户点「重新扫码」）用**干净会话**打开登录页：
             # 带着残留的 storage_state 时，平台会直接跳业务页/自动登录，
             # 登录页根本不出现，自然也就没有二维码可截（2026-10-27 实测）。
@@ -830,6 +832,131 @@ def _cookie_preview(state_file: Path, platform: str) -> tuple[list[str], str, st
     return names, preview, key_text
 
 
+# 平台账号自身身份信息（昵称 + 绑定手机号）的来源字段。
+# 均为登录态 Cookie 名，值可直接取到；手机号多为脱敏格式（如 130****9981）。
+_IDENTITY_COOKIE_KEYS: dict[str, tuple[str, ...]] = {
+    # 淘宝会员名：tracknick / lid（同一个值），来自登录态。
+    "taobao": ("tracknick", "lid"),
+    # 京东：pin 是 URL 编码的账号昵称（如 %E6%B4%AA%E6%81%A9...），
+    # pt_pin 是明文账号名（如 jd_xxx / 手机号）。二者取其一展示。
+    "jd": ("pin", "pt_pin"),
+    # 拼多多没有可读昵称 Cookie；用数字用户 ID 作为账号标识。
+    "pdd": ("pdd_user_id",),
+}
+# 脱敏手机号：130****9981 / 188****1234 等，用于从页面 dump 里兜底捞手机号。
+_MASKED_MOBILE_RE = re.compile(r"1\d{2}\*{2,4}\d{3,4}")
+
+
+def _read_cookie_map(state_file: Path) -> dict[str, str]:
+    """读 storage_state 里的 Cookie 名→值（明文，仅内部使用，不回传前端）。"""
+    if not state_file.exists():
+        return {}
+    try:
+        data = json.loads(state_file.read_text(encoding="utf-8")) or {}
+    except Exception:
+        return {}
+    out: dict[str, str] = {}
+    for c in data.get("cookies") or []:
+        name = str(c.get("name") or "")
+        value = str(c.get("value") or "")
+        if name and name not in out:
+            out[name] = value
+    return out
+
+
+def _load_identity(state_dir: Path, key: str) -> dict[str, str]:
+    """读账号身份缓存文件 state/<key>_identity.json。"""
+    try:
+        f = state_dir / f"{key}_identity.json"
+        data = json.loads(f.read_text(encoding="utf-8")) if f.exists() else {}
+        return {"nickname": str(data.get("nickname") or ""),
+                "phone": str(data.get("phone") or "")}
+    except Exception:
+        return {"nickname": "", "phone": ""}
+
+
+def _save_identity(state_dir: Path, key: str, nickname: str, phone: str) -> None:
+    """把账号身份写回缓存；只更新非空字段，避免某轮抓取没捞到就把旧值清空。"""
+    old = _load_identity(state_dir, key)
+    merged = {
+        "nickname": (nickname or "").strip() or old["nickname"],
+        "phone": (phone or "").strip() or old["phone"],
+    }
+    if merged == old:
+        return
+    try:
+        state_dir.mkdir(parents=True, exist_ok=True)
+        f = state_dir / f"{key}_identity.json"
+        tmp = f.with_suffix(".tmp")
+        tmp.write_text(json.dumps(merged, ensure_ascii=False, indent=1), encoding="utf-8")
+        tmp.replace(f)
+    except Exception:
+        pass
+
+
+def extract_identity(cfg: dict, aid: str, pname: str,
+                     state_file: Path) -> dict[str, str]:
+    """提取平台账号的昵称与绑定手机号，结果缓存到 state 目录。
+
+    - 昵称：优先登录态 Cookie（京东 pin 需 URL 解码）；拼多多用 pdd_user_id。
+    - 手机号：登录态里通常没有，从该账号最近几份 dump 里正则捞脱敏手机号
+      （拼多多 rawData.phoneList / 淘宝 api noPkgInfoResp.mobile 都是这个格式）。
+    - 抓不到时返回缓存里的旧值，保证列表页不会一会儿有一会儿没。
+    """
+    state_dir = Path(cfg.get("state_dir") or (HERE / "state"))
+    dump_dir = Path(cfg.get("dump_dir") or (HERE / "dump"))
+    key = f"{aid}_{pname}"
+    cached = _load_identity(state_dir, key)
+
+    cookies = _read_cookie_map(state_file)
+    nickname = ""
+    for k in _IDENTITY_COOKIE_KEYS.get(pname, ()):
+        val = cookies.get(k, "")
+        if not val:
+            continue
+        # 京东 pin 是 URL 编码的中文昵称，解码后再展示。
+        if pname == "jd" and k == "pin":
+            val = unquote(val)
+        nickname = val
+        break
+
+    phone = ""
+    # 只扫这个账号、这个平台最近的 dump，避免串到别人的手机号。
+    # 淘宝 dump 文件名不带账号前缀（taobao_*.json），单账号场景够用；
+    # 拼多多/京东 dump 是 <aid>_<pname>_*。
+    # 淘宝新 dump 已带账号前缀（<aid>_taobao_*）；账号专属的排前面，
+    # 旧的全局 taobao_*.json 只作为兜底，避免多人串号。
+    pats = (f"{aid}_{pname}_*",) if pname != "taobao" else (f"{aid}_taobao_*", "taobao_*")
+    try:
+        files: list[Path] = []
+        seen_paths: set[Path] = set()
+        for pri, pat in enumerate(pats):
+            hits = sorted(dump_dir.glob(pat), key=lambda p: p.stat().st_mtime, reverse=True)
+            for p in hits:
+                if p not in seen_paths:
+                    seen_paths.add(p)
+                    # (优先级, mtime) —— 账号专属(pri=0)优先于全局兜底(pri=1)。
+                    files.append(p)
+        files = files[:8]
+        for f in files:
+            if f.suffix.lower() not in (".html", ".txt", ".json"):
+                continue
+            try:
+                text = f.read_text(encoding="utf-8", errors="ignore")
+            except Exception:
+                continue
+            m = _MASKED_MOBILE_RE.search(text)
+            if m:
+                phone = m.group(0)
+                break
+    except Exception:
+        pass
+
+    _save_identity(state_dir, key, nickname, phone)
+    merged = _load_identity(state_dir, key)
+    return merged
+
+
 def list_accounts(cfg: dict) -> list[dict]:
     """列出各账号在各平台的登录态，供 Web 端展示。"""
     from scrapers import SCRAPERS, atomic_write
@@ -855,6 +982,7 @@ def list_accounts(cfg: dict) -> list[dict]:
                     pass
             _rec = _status.get(f"{aid}_{pname}") or {}
             cookie_names, cookie_preview, key_cookies = _cookie_preview(f, pname)
+            identity = extract_identity(cfg, aid, pname, f)
             try:
                 _bf = state_dir / "bind_times.json"
                 _bt = (json.loads(_bf.read_text(encoding="utf-8"))
@@ -877,6 +1005,8 @@ def list_accounts(cfg: dict) -> list[dict]:
                 "cookie_names": cookie_names,
                 "cookie_preview": cookie_preview,
                 "key_cookies": key_cookies,
+                "nickname": identity.get("nickname", ""),
+                "phone": identity.get("phone", ""),
             })
     return out
 

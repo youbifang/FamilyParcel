@@ -2143,6 +2143,22 @@ export default function App() {
                                 <PlatformMark platform={a.platform} size={36} />
                                 <div className="min-w-0 flex-1">
                                   <p className="text-sm font-medium text-slate-800">{platformName(a.platform)}</p>
+                                  {(a.nickname || a.phone) && (
+                                    <p className="mt-0.5 flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] text-slate-600">
+                                      {a.nickname && (
+                                        <span className="inline-flex min-w-0 items-center gap-1">
+                                          <Icon name="user" className="h-3 w-3 shrink-0 text-slate-400" />
+                                          <span className="truncate" title={a.nickname}>{a.nickname}</span>
+                                        </span>
+                                      )}
+                                      {a.phone && (
+                                        <span className="inline-flex shrink-0 items-center gap-1 text-slate-500">
+                                          <Icon name="phone" className="h-3 w-3 text-slate-400" />
+                                          <span>{a.phone}</span>
+                                        </span>
+                                      )}
+                                    </p>
+                                  )}
                                   <p className="mt-0.5 truncate text-[11px] text-slate-400">
                                     {a.bound_at ? `绑定于 ${fmtTime(a.bound_at)}` : '登录状态由采集器检测'}
                                   </p>
