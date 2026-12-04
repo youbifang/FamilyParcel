@@ -19,6 +19,14 @@ if [ ! -d /app/pylib/captcha ]; then
     captcha
 fi
 
+# 滑块拼图用 Pillow 在服务端渲染成 PNG（SVG 源码会泄露答案），必须显式安装。
+if [ ! -d /app/pylib/PIL ]; then
+  echo "[backend] 安装滑块渲染依赖 Pillow 到 /app/pylib ..."
+  python -m pip install --no-cache-dir --target /app/pylib \
+    --index-url https://mirrors.aliyun.com/pypi/simple/ \
+    'pillow>=10,<14'
+fi
+
 # 多数据库支持：SQLAlchemy + 四种主流关系库驱动。
 # 已 installed 的跳过，避免每次容器启动都重装。
 if [ ! -d /app/pylib/sqlalchemy ]; then

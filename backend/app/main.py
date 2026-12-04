@@ -12,6 +12,7 @@
 from __future__ import annotations
 
 import base64
+import io
 import json
 import os
 import re
@@ -38,6 +39,14 @@ try:
 except Exception:
     _IMAGE_CAPTCHA = None
 
+# 滑块图片用 Pillow 在服务端直接渲染成位图再下发。
+# 之前下发 SVG 时，<g transform="translate(-{answer},0)"> 会把答案明文写进图片源码，
+# 攻击者解码 data URL 即可绕过验证；位图里只剩像素，答案不出服务端内存。
+try:
+    from PIL import Image, ImageDraw, ImageFilter
+except Exception:
+    Image = None
+
 from . import core, notify, server_port
 from .auth import default_avatar_svg, host_path_hint, self_gid, valid_avatar_bytes
 
@@ -50,7 +59,7 @@ HUB = core.Hub(os.getenv("HUB_DB", "/app/data/hub.sqlite"), CFG, CONFIG_PATH)
 
 # 登录验证码 / 滑块：单进程内存态，5 分钟有效，用完即弃。
 # 滑块使用 slider-captcha-js（MIT, github.com/AmazingDevTeam/slider-captcha-js）的 React 组件，但校验完全放在服务端：
-# 后端生成背景图 + 拼图块（SVG data URL），只把图片下发；答案 x 只留在内存。
+# 后端用 Pillow 渲染背景图 + 拼图块（PNG data URL）下发；答案 x 只留在内存，且不出现在图片源码里。
 _CHALLENGES: dict[str, dict] = {}
 _CHALLENGE_LOCK = threading.Lock()
 _SLIDE_TOKENS: dict[str, float] = {}
@@ -95,8 +104,8 @@ def _slide_scene() -> str:
     )
 
 
-def _slide_images(answer: int, cy: int) -> tuple[str, str]:
-    """生成带缺口的背景图和可拖动的拼图块，均为本地 SVG data URL。"""
+def _svg_fallback_slide_images(answer: int, cy: int) -> tuple[str, str]:
+    """仅用于 Pillow 缺失时的兜底；SVG 源码会泄露答案，正常路径绝不使用。"""
     hole_path = _puzzle_path(answer + _SLIDE_PIECE_W // 2, cy)
     piece_path = _puzzle_path(_SLIDE_PIECE_W // 2, cy)
     bg = (
@@ -124,6 +133,77 @@ def _slide_images(answer: int, cy: int) -> tuple[str, str]:
         'stroke-linejoin="round"/></svg>'
     )
     return _svg_data_url(bg), _svg_data_url(piece)
+
+
+def _puzzle_mask(size: tuple[int, int], cx: int, cy: int):
+    """拼图块蒙版：主体方块 + 顶部凸起 + 底部凹口。"""
+    mask = Image.new("L", size, 0)
+    d = ImageDraw.Draw(mask)
+    half = 22
+    d.rectangle([cx - half, cy - half, cx + half, cy + half], fill=255)
+    d.ellipse([cx - 11, cy - 34, cx + 11, cy - 12], fill=255)
+    d.ellipse([cx - 11, cy + 12, cx + 11, cy + 34], fill=0)
+    return mask
+
+
+def _slide_background():
+    """绘制纹理底图；图中不含任何与答案有关的坐标信息。"""
+    size = (_SLIDE_W, _SLIDE_H)
+    grad = Image.linear_gradient("L").resize(size)
+    img = Image.composite(
+        Image.new("RGB", size, (199, 210, 254)),
+        Image.new("RGB", size, (219, 234, 254)),
+        grad,
+    ).convert("RGBA")
+    d = ImageDraw.Draw(img, "RGBA")
+    for x in range(0, _SLIDE_W, 20):
+        d.line([(x, 0), (x, _SLIDE_H)], fill=(67, 56, 202, 55), width=1)
+    for y in range(0, _SLIDE_H, 20):
+        d.line([(0, y), (_SLIDE_W, y)], fill=(67, 56, 202, 55), width=1)
+    d.ellipse([6, -18, 110, 86], fill=(255, 255, 255, 130))
+    d.ellipse([202, 58, 338, 194], fill=(79, 70, 229, 50))
+    d.polygon([(-10, 118), (70, 82), (150, 118), (230, 110), (330, 110),
+               (330, 160), (-10, 160)], fill=(49, 46, 129, 50))
+    d.line([(-10, 142), (90, 112), (170, 142), (250, 138), (330, 136)],
+           fill=(49, 46, 129, 90), width=3)
+    d.text((14, 138), "FAMILYPARCEL", fill=(49, 46, 129, 170))
+    return img
+
+
+def _png_data_url(img) -> str:
+    buf = io.BytesIO()
+    img.save(buf, format="PNG")
+    return "data:image/png;base64," + base64.b64encode(buf.getvalue()).decode("ascii")
+
+
+def _slide_images(answer: int, cy: int) -> tuple[str, str]:
+    """服务端渲染带缺口的底图和拼图块 PNG：答案只留在内存，不下发任何可解码的文本。"""
+    if Image is None:
+        return _svg_fallback_slide_images(answer, cy)
+
+    scene = _slide_background()
+    size = (_SLIDE_W, _SLIDE_H)
+
+    # 底图：缺口区域压暗并描白边，缺口位置只能从像素中看出。
+    hole_mask = _puzzle_mask(size, answer + _SLIDE_PIECE_W // 2, cy)
+    overlay = Image.new("RGBA", size, (0, 0, 0, 0))
+    overlay.paste((15, 23, 42, 95), (0, 0), hole_mask)
+    bg = Image.alpha_composite(scene, overlay)
+    outline = Image.new("RGBA", size, (0, 0, 0, 0))
+    outline.paste((255, 255, 255, 225), (0, 0), hole_mask.filter(ImageFilter.FIND_EDGES))
+    bg = Image.alpha_composite(bg, outline)
+
+    # 拼图块：从原始场景裁出对应区域，套上局部蒙版。
+    piece_size = (_SLIDE_PIECE_W, _SLIDE_H)
+    piece_mask = _puzzle_mask(piece_size, _SLIDE_PIECE_W // 2, cy)
+    crop = scene.crop((answer, 0, answer + _SLIDE_PIECE_W, _SLIDE_H))
+    piece = Image.new("RGBA", piece_size, (0, 0, 0, 0))
+    piece.paste(crop, (0, 0), piece_mask)
+    poutline = Image.new("RGBA", piece_size, (0, 0, 0, 0))
+    poutline.paste((255, 255, 255, 240), (0, 0), piece_mask.filter(ImageFilter.FIND_EDGES))
+    piece = Image.alpha_composite(piece, poutline)
+
+    return _png_data_url(bg), _png_data_url(piece)
 
 
 def _new_challenge(kind: str) -> tuple[str, dict]:
@@ -180,12 +260,8 @@ def _check_challenge(cid: str, value, kind: str) -> bool:
         return False
 
 
-def _verify_slide(cid: str, x, duration, trail) -> bool:
-    """一次性校验滑块结果：位置 + 拖动轨迹，答案不参与前端。"""
-    with _CHALLENGE_LOCK:
-        c = _CHALLENGES.pop(cid, None)
-    if not c or c["kind"] != "slide" or c["expires"] < time.time():
-        return False
+def _slide_values_ok(c: dict, x, duration, trail) -> bool:
+    """校验位置 + 拖动轨迹；答案只从服务端内存题目中读取。"""
     try:
         dx = float(x)
     except (TypeError, ValueError):
@@ -209,6 +285,23 @@ def _verify_slide(cid: str, x, duration, trail) -> bool:
         return False
     forward = sum(1 for a, b in zip(xs, xs[1:]) if b >= a)
     return forward >= max(2, len(xs) // 3)
+
+
+def _verify_slide(cid: str, x, duration, trail) -> bool:
+    """一次性校验；同一道题最多尝试 3 次，超过即作废，配合 IP 限流防枚举。"""
+    with _CHALLENGE_LOCK:
+        c = _CHALLENGES.get(cid)
+        if not c or c["kind"] != "slide" or c["expires"] < time.time():
+            _CHALLENGES.pop(cid, None)
+            return False
+        c["tries"] = int(c.get("tries", 0)) + 1
+        if c["tries"] > 3:
+            _CHALLENGES.pop(cid, None)
+            return False
+        ok = _slide_values_ok(c, x, duration, trail)
+        if ok:
+            _CHALLENGES.pop(cid, None)
+        return ok
 
 
 def _issue_slide_token() -> str:
@@ -258,6 +351,29 @@ def login_throttled(ip: str, uid: str) -> bool:
 def login_success(ip: str, uid: str) -> None:
     with _LOGIN_FAIL_LOCK:
         _LOGIN_FAILS.pop(f"{ip}|{uid}", None)
+
+
+# 滑块校验接口限流：同一 IP 1 分钟内最多 12 次，防止枚举 x 值绕过。
+_VERIFY_HITS: dict[str, list[float]] = {}
+_VERIFY_LOCK = threading.Lock()
+VERIFY_WINDOW = 60
+VERIFY_MAX = 12
+
+
+def verify_throttled(ip: str) -> bool:
+    now = time.time()
+    with _VERIFY_LOCK:
+        hits = [t for t in _VERIFY_HITS.get(ip, []) if now - t < VERIFY_WINDOW]
+        if len(hits) >= VERIFY_MAX:
+            _VERIFY_HITS[ip] = hits
+            return True
+        hits.append(now)
+        _VERIFY_HITS[ip] = hits
+        if len(_VERIFY_HITS) > 500:
+            for k in [k for k, v in _VERIFY_HITS.items()
+                      if not v or now - v[-1] > VERIFY_WINDOW]:
+                _VERIFY_HITS.pop(k, None)
+    return False
 
 
 class ApiError(Exception):
@@ -322,6 +438,11 @@ def require_user(request: Request):
     u = current_user(request)
     if not u:
         raise ApiError(401, "请先登录：登录状态已失效，请重新登录。", need_login=True)
+    # 默认 admin/admin 或管理员重置后的账号，必须改完密码才能使用业务接口。
+    # 只放行改密与登出，避免弱口令会话长期有效。
+    if u["must_change"] and request.url.path not in (
+            "/api/v1/me/password", "/api/v1/logout"):
+        raise ApiError(403, "首次登录请先修改默认密码")
     return u
 
 
@@ -502,7 +623,15 @@ async def lifespan(app: FastAPI):
     yield
 
 
-app = FastAPI(title="FamilyParcel API", version=core.VERSION, lifespan=lifespan)
+# Swagger / OpenAPI 默认不公开：生产环境暴露完整接口清单等于给攻击者画地图。
+# 需要本地调试时设置 FP_ENABLE_DOCS=1。
+_DOCS_ENABLED = os.getenv("FP_ENABLE_DOCS", "0") == "1"
+app = FastAPI(
+    title="FamilyParcel API", version=core.VERSION, lifespan=lifespan,
+    docs_url="/docs" if _DOCS_ENABLED else None,
+    redoc_url="/redoc" if _DOCS_ENABLED else None,
+    openapi_url="/openapi.json" if _DOCS_ENABLED else None,
+)
 
 allowed_origins = tuple(x.strip() for x in os.getenv(
     "FP_CORS_ORIGINS",
@@ -510,7 +639,7 @@ allowed_origins = tuple(x.strip() for x in os.getenv(
 ).split(",") if x.strip())
 
 
-def _cors_allowed(origin: str, host: str) -> bool:
+def _cors_allowed(origin: str, host: str, scheme: str = "") -> bool:
     """静态白名单之外，额外放行「同源但端口不同」的访问。
 
     服务端口可在后台修改，docker-compose 里的环境变量不会跟着变；
@@ -522,6 +651,7 @@ def _cors_allowed(origin: str, host: str) -> bool:
         parsed = urllib.parse.urlparse(origin)
         req_host = host.rsplit("@", 1)[-1].split(":")[0].strip("[]").lower()
         return (parsed.scheme in ("http", "https") and bool(parsed.hostname)
+                and parsed.scheme == scheme
                 and parsed.hostname.lower() == req_host)
     except Exception:
         return False
@@ -533,7 +663,8 @@ async def dynamic_cors(request: Request, call_next):
     host = request.headers.get("host") or ""
     preflight = (request.method == "OPTIONS"
                  and bool(request.headers.get("access-control-request-method")))
-    if not origin or not _cors_allowed(origin, host):
+    proto = (request.headers.get("x-forwarded-proto") or request.url.scheme).split(",")[0].strip()
+    if not origin or not _cors_allowed(origin, host, proto):
         return await call_next(request)
     response = Response(status_code=204) if preflight else await call_next(request)
     response.headers["Access-Control-Allow-Origin"] = origin
@@ -543,6 +674,32 @@ async def dynamic_cors(request: Request, call_next):
         request.headers.get("access-control-request-headers")
         or "Authorization, Content-Type, X-Hub-Token")
     response.headers["Vary"] = "Origin"
+    return response
+
+
+@app.middleware("http")
+async def security_headers(request: Request, call_next):
+    """统一补齐安全响应头；HTTPS 才下发 HSTS，避免本地 HTTP 调试被强制升级。"""
+    response = await call_next(request)
+    response.headers.setdefault("X-Content-Type-Options", "nosniff")
+    response.headers.setdefault("X-Frame-Options", "DENY")
+    response.headers.setdefault("Referrer-Policy", "strict-origin-when-cross-origin")
+    response.headers.setdefault("Permissions-Policy",
+                                "camera=(), microphone=(), geolocation=()")
+    response.headers.setdefault("Cross-Origin-Opener-Policy", "same-origin")
+    proto = (request.headers.get("x-forwarded-proto") or request.url.scheme)
+    if proto.split(",")[0].strip() == "https":
+        response.headers.setdefault("Strict-Transport-Security",
+                                    "max-age=31536000; includeSubDomains")
+    response.headers.setdefault(
+        "Content-Security-Policy",
+        "default-src 'self'; "
+        "script-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net; "
+        "style-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net; "
+        "img-src 'self' data: blob: https:; "
+        "font-src 'self' data: https://cdn.jsdelivr.net; "
+        "connect-src 'self'; frame-ancestors 'none'; "
+        "base-uri 'self'; form-action 'self'")
     return response
 
 
@@ -577,7 +734,7 @@ def health(request: Request):
     return ok({
         "version": core.VERSION,
         "port": server_port.running_port(),
-        "database": core.db_mod.describe(),
+        "database": {k: v for k, v in core.db_mod.describe().items() if k != "url"},
         "auth": "session",
         "logged_in": bool(u),
         "user": ({"id": u["id"], "username": u["username"], "role": u["role"],
@@ -634,10 +791,11 @@ def request_lib_request(path: str):
 def me(request: Request):
     u = current_user(request)
     if not u:
-        # 匿名也要给注册开关和组列表，否则注册页下拉为空。
+        # 匿名只需注册开关和组名用于下拉；组长、人数等信息不对外暴露。
         return ok({"logged_in": False,
                    "register_enabled": HUB.auth.get_setting("allow_register") == "1",
-                   "groups": HUB.auth.list_groups()})
+                   "groups": [{"id": g["id"], "name": g["name"]}
+                              for g in HUB.auth.list_groups()]})
     avatar = HUB.auth.avatar_info(u["id"]) or {}
     return ok({
         "logged_in": True,
@@ -690,8 +848,11 @@ def login_challenge():
 
 
 @app.post("/api/v1/login/slide/verify")
-def login_slide_verify(body: dict = Body(default={})):
+def login_slide_verify(request: Request, body: dict = Body(default={})):
     """服务端校验拖动结果；失败时直接换一张新拼图，前端自动替换，不再反复 400。"""
+    ip = request.client.host if request.client else "-"
+    if verify_throttled(ip):
+        return fail(429, "验证请求过于频繁，请稍后再试")
     sid = str(body.get("slide_id") or "")
     if _verify_slide(sid, body.get("x"), body.get("duration"), body.get("trail")):
         return ok({"slide_token": _issue_slide_token()})

@@ -52,6 +52,7 @@ RUN python3 -m pip install --no-cache-dir \
       'fastapi>=0.115,<1' \
       'uvicorn[standard]>=0.30,<1' \
       'captcha>=0.5,<1' \
+      'pillow>=10,<14' \
       'sqlalchemy>=2.0,<3' \
       'psycopg[binary]>=3.1,<4' \
       'pymysql>=1.1,<2' \
