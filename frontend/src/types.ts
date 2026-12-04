@@ -99,6 +99,9 @@ export type Parcel = {
   owner: string
   platform: string
   pickup_code: string | null
+  /** 人工补填的取件码，仅在采集器没扫到真实码时兜底显示 */
+  pickup_code_manual?: string | null
+  pickup_code_source?: 'scanned' | 'manual' | ''
   station: string | null
   location?: string | null
   goods: string | null

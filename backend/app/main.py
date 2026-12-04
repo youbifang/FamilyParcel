@@ -937,6 +937,17 @@ def update_package_location(request: Request, body: dict = Body(default={})):
     return ok({"message": msg}) if success else fail(400, msg)
 
 
+@app.post("/api/v1/packages/pickup-code")
+def update_package_pickup_code(request: Request, body: dict = Body(default={})):
+    """人工补填取件码：扫不到时兜底显示，扫到真实码后自动以真实码为准。"""
+    u = require_user(request)
+    audit(request, request.url.path, body)
+    success, msg = HUB.set_pickup_code(
+        str(body.get("key") or ""), str(body.get("pickup_code") or ""),
+        actor_id=u["id"], is_admin=u["role"] == "admin")
+    return ok({"message": msg}) if success else fail(400, msg)
+
+
 @app.post("/api/v1/packages/hidden")
 def set_package_hidden(request: Request, body: dict = Body(default={})):
     """成员把自己的某一件设为私密（群里不再展示）或恢复共享。

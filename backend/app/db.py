@@ -196,6 +196,8 @@ CORE_TABLES: tuple[Table, ...] = (
             _c("tracking", length=255),
             _c("courier", length=64),
             _c("pickup_code", length=255),
+            # 人工补填的取件码：采集器扫到真实码时优先显示真实值，扫不到才用它兜底。
+            _c("pickup_code_manual", length=255),
             _c("station", length=255),
             _c("location", length=500),
             _c("goods", length=500),

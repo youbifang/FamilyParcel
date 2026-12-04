@@ -43,6 +43,8 @@ HERE = Path(__file__).resolve().parent
 VERSION = "4.8.1"
 CHANGELOG = [
     ("4.8.1", "2026-12-04",
+     "取件卡片优化：未扫到取件码时可手动填写（待取显示「未获取到取件码」、已取显示「已取件」），扫到真实取件码后自动替换；卡片补充快递公司与运单号。"),
+    ("4.8.1", "2026-12-04",
      "京东人工协助新增「手机验证码登录」：一键把协助画面切到京东手机 H5 登录页（自动覆盖手机 UA/视口），输入手机号收短信验证码登录，避开电脑版滑块；手机端登录落地页也纳入成功判定。"),
     ("4.8.1", "2026-12-04",
      "人工协助验证支持拖动滑块：画面上按住即可拖，真人式分步移动（按距离/耗时估算步数、带短停顿和轻微手抖），可过京东拼图/滑块验证。"),
@@ -492,6 +494,14 @@ class Hub:
                 self.db.commit()
             except db_mod.DatabaseError as exc:
                 print(f"[hub] 建私密件索引失败（忽略）：{exc}", flush=True)
+
+        # v4.8.1：人工补填取件码（扫不到时兜底，扫到真实码后自动以真实码为准）。
+        if not self.db.has_column("packages", "pickup_code_manual"):
+            try:
+                self.db.add_column("packages", "pickup_code_manual", length=255)
+                print("[hub] 迁移：packages 追加 pickup_code_manual 列", flush=True)
+            except db_mod.DatabaseError as exc:
+                print(f"[hub] 迁移 pickup_code_manual 失败（忽略）：{exc}", flush=True)
 
         # v2.0：组归属。老数据按 owner 对应的用户所在组回填，没有用户的归 default。
         if not self.db.has_column("packages", "group_id"):
@@ -1090,6 +1100,14 @@ class Hub:
         item = dict(row)
         # 老库/老上报只有 station，也按「存放点」统一暴露给前端。
         item["location"] = item.get("location") or item.get("station") or ""
+        # 取件码优先用采集器扫到的真实值；没有时才用人工补填的兜底。
+        # 这样「以后扫到了就替换、扫不到就不替换」，且空值不会把手动码清掉。
+        scanned = str(item.get("pickup_code") or "").strip()
+        manual = str(item.get("pickup_code_manual") or "").strip()
+        item["pickup_code_manual"] = manual or None
+        item["pickup_code_source"] = ("scanned" if scanned else
+                                      ("manual" if manual else ""))
+        item["pickup_code"] = scanned or manual or None
         item["age_hours"] = None
         item["freshness"] = ""
         if item.get("status") in ("arrived", "stale"):
@@ -1192,6 +1210,34 @@ class Hub:
             self.db.commit()
         log(f"[location] {key} 存放点改为 {place}（操作人 {actor_id}）")
         return True, "存放点已更新"
+
+    def set_pickup_code(self, key: str, code: str, *, actor_id: str,
+                        is_admin: bool = False) -> tuple[bool, str]:
+        """人工补填取件码：只有该件归属人或管理员能改。
+
+        手动值独立存列，不写 pickup_code——采集器以后扫到真实取件码会自动
+        覆盖显示；扫不到时继续显示手动值，空上报也不会把它清掉。
+        """
+        key = (key or "").strip()
+        code = (code or "").strip()
+        if not key:
+            return False, "缺少包裹标识"
+        if len(code) > 64:
+            return False, "取件码最长 64 个字符"
+        with self.lock:
+            row = self.db.execute(
+                "SELECT owner_id FROM packages WHERE hub_key=?", (key,)).fetchone()
+            if row is None:
+                return False, "包裹不存在"
+            if not is_admin and row["owner_id"] != actor_id:
+                return False, "只能修改自己名下包裹的取件码"
+            self.db.execute(
+                "UPDATE packages SET pickup_code_manual=?,updated_at=? WHERE hub_key=?",
+                (code or None, now_iso(), key))
+            self.db.commit()
+        log(f"[pickup-code] {key} 手动取件码改为 {code or '（清除）'}（操作人 {actor_id}）")
+        return True, ("取件码已更新，扫到真实取件码后会自动替换"
+                      if code else "已清除手动填写的取件码")
 
     def device_list(self) -> list[dict]:
         """各账号（设备）的上报情况，供 Web 端展示。"""

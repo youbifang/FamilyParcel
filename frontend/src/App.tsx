@@ -13,7 +13,7 @@ type Tab = 'pending' | 'picked' | 'groups' | 'notes' | 'accounts' | 'me'
 type SeenKey = 'pending' | 'picked' | 'groups'
 type SeenMarks = Partial<Record<SeenKey, number>>
 type QrState = { account: string; platform: string; state: string; message: string; url: string; secure: boolean; ts: number; assist?: boolean }
-type FormKind = 'cookie' | 'join' | 'invite' | 'personal-invite' | 'requests' | 'create-group' | 'members' | 'message' | 'settings' | 'notify' | 'profile' | 'member' | 'transfer' | 'leave' | 'delete' | 'unbind' | 'manual' | 'location'
+type FormKind = 'cookie' | 'join' | 'invite' | 'personal-invite' | 'requests' | 'create-group' | 'members' | 'message' | 'settings' | 'notify' | 'profile' | 'member' | 'transfer' | 'leave' | 'delete' | 'unbind' | 'manual' | 'location' | 'pickup'
 type NotifyChannel = 'bark' | 'email' | 'telegram' | 'wecom' | 'dingtalk' | 'webhook'
 
 const PAGE_SIZE = 8
@@ -76,7 +76,7 @@ function packageMatches(p: Parcel, query: string) {
   const q = query.trim().toLowerCase()
   if (!q) return true
   return [p.pickup_code, p.status, statusLabel[p.status || ''], p.goods,
-    p.platform, platformName(p.platform), p.tracking, p.location, p.station, p.owner]
+    p.platform, platformName(p.platform), p.tracking, p.courier, p.location, p.station, p.owner]
     .some(v => String(v || '').toLowerCase().includes(q))
 }
 
@@ -351,20 +351,23 @@ function Switch({ label, checked, onChange, disabled = false }: {
   )
 }
 
-function PackageCard({ item, onPick, onUnpick, onFollow, onHide, onLocation, canHide, groupName }: {
+function PackageCard({ item, onPick, onUnpick, onFollow, onHide, onLocation, onPickupCode, canHide, groupName }: {
   item: Parcel
   onPick: (item: Parcel) => void
   onUnpick: (item: Parcel) => void
   onFollow: (key: string) => void
   onHide: (key: string, hidden: boolean) => void
   onLocation: (item: Parcel) => void
+  onPickupCode: (item: Parcel) => void
   canHide: boolean
   groupName?: string
 }) {
   const picked = item.status === 'picked'
   const fresh = freshnessLabel(item)
-  // 已取件也要看到码：没有取件码时退回运单号（与推送口径一致），别只写「待出码」。
-  const codeText = item.pickup_code || item.tracking || '待出码'
+  // 真实取件码优先；没扫到时按状态显示提示，运单号移到信息区，不再冒充取件码。
+  const scannedCode = item.pickup_code
+  const codeIsManual = item.pickup_code_source === 'manual'
+  const codeText = scannedCode || (picked ? '已取件' : '未获取到取件码')
   return (
     <div className={`card rise p-4 transition hover:border-slate-300 sm:p-5 ${item.hidden ? 'border-slate-900/15 bg-slate-50/40' : ''} ${fresh?.text === '超时未取' ? 'border-rose-200' : ''}`}>
       <div className="flex flex-wrap items-start justify-between gap-3">
@@ -372,10 +375,19 @@ function PackageCard({ item, onPick, onUnpick, onFollow, onHide, onLocation, can
           <PlatformMark platform={item.platform} size={40} />
           <div className="min-w-0">
             <div className="flex flex-wrap items-center gap-2">
-              <span className={`font-mono text-xl font-semibold tracking-[.02em] ${item.pickup_code ? 'text-slate-900' : item.tracking ? 'text-slate-600' : 'text-slate-400'}`}
-                title={item.pickup_code ? '取件码' : item.tracking ? '无取件码，显示运单号' : '平台尚未回传取件码'}>
+              <span className={scannedCode
+                ? 'font-mono text-xl font-semibold tracking-[.02em] text-slate-900'
+                : 'text-base font-medium text-slate-400'}
+                title={scannedCode
+                  ? (codeIsManual ? '人工补填的取件码，扫到真实取件码后会自动替换' : '平台回传的取件码')
+                  : '平台还没扫到取件码，可以手动填写'}>
                 {codeText}
               </span>
+              {codeIsManual && <span className="badge ring-1 border-slate-300 bg-slate-50 text-[10px] text-slate-500">手动</span>}
+              {!scannedCode && (
+                <button className="btn shrink-0 px-1.5 py-0.5 text-[10px]" title="平台没扫到取件码？手动填写一个"
+                  onClick={() => onPickupCode(item)}>{codeIsManual ? '修改' : '填写取件码'}</button>
+              )}
               <StatusBadge item={item} />
               {item.hidden && <span className="badge ring-1 border-slate-300 bg-slate-900 text-white"><Icon name="eyeoff" className="h-3 w-3" />私密</span>}
               {fresh && <span className={`badge ring-1 ${fresh.cls}`}>{fresh.text}</span>}
@@ -411,7 +423,7 @@ function PackageCard({ item, onPick, onUnpick, onFollow, onHide, onLocation, can
           )}
         </div>
       </div>
-      <div className="mt-4 grid gap-x-3 gap-y-1.5 border-t border-slate-100 pt-3 text-[11px] leading-5 text-slate-500 sm:grid-cols-2 lg:grid-cols-4">
+      <div className="mt-4 grid gap-x-3 gap-y-1.5 border-t border-slate-100 pt-3 text-[11px] leading-5 text-slate-500 sm:grid-cols-2 lg:grid-cols-3">
         <div className="flex min-w-0 items-center gap-1">
           <span className="mr-0.5 shrink-0 text-slate-400">存放点</span>
           <span className="truncate" title={item.location || item.station || ''}>
@@ -431,6 +443,12 @@ function PackageCard({ item, onPick, onUnpick, onFollow, onHide, onLocation, can
         <div className="whitespace-nowrap">
           <span className="mr-1.5 text-slate-400">签收</span>{fmtTime(item.picked_at)}
         </div>
+        <div className="min-w-0 truncate" title={item.courier || ''}>
+          <span className="mr-1.5 text-slate-400">快递公司</span>{item.courier || '—'}
+        </div>
+        <div className="min-w-0 truncate" title={item.tracking || ''}>
+          <span className="mr-1.5 text-slate-400">运单号</span>{item.tracking || '—'}
+        </div>
       </div>
     </div>
   )
@@ -449,6 +467,8 @@ export default function App() {
   const [manualGroup, setManualGroup] = useState('')
   const [locationKey, setLocationKey] = useState('')
   const [locationDraft, setLocationDraft] = useState('')
+  const [pickupKey, setPickupKey] = useState('')
+  const [pickupDraft, setPickupDraft] = useState('')
   const [accounts, setAccounts] = useState<BindAccount[]>([])
   const [qrToken, setQrToken] = useState('')
   const [tab, setTab] = useState<Tab>('pending')
@@ -914,6 +934,10 @@ export default function App() {
       setLocationKey(params?.key || '')
       setLocationDraft(params?.place || '')
     }
+    if (kind === 'pickup') {
+      setPickupKey(params?.key || '')
+      setPickupDraft(params?.code || '')
+    }
   }
 
   function closeForm() {
@@ -1328,6 +1352,26 @@ export default function App() {
         await post('/api/v1/packages/location', { key: locationKey, location: locationDraft.trim() })
       })
       notify('存放点已更新'); closeForm(); await load()
+    } catch (e: any) { notify(`失败：${e.message}`) }
+  }
+
+  async function savePickupCode() {
+    const code = pickupDraft.trim()
+    if (!code) { notify('请填写取件码'); return }
+    try {
+      await withBusy(async () => {
+        await post('/api/v1/packages/pickup-code', { key: pickupKey, pickup_code: code })
+      })
+      notify('取件码已保存，扫到真实取件码后会自动替换'); closeForm(); await load()
+    } catch (e: any) { notify(`失败：${e.message}`) }
+  }
+
+  async function clearPickupCode() {
+    try {
+      await withBusy(async () => {
+        await post('/api/v1/packages/pickup-code', { key: pickupKey, pickup_code: '' })
+      })
+      notify('已清除手动填写的取件码'); closeForm(); await load()
     } catch (e: any) { notify(`失败：${e.message}`) }
   }
 
@@ -1747,6 +1791,7 @@ export default function App() {
                     canHide={!!user && (isAdmin || i.owner_id === user.id)}
                     onHide={(k, v) => void toggleHidden(k, v)}
                     onLocation={i => openForm('location', { key: i.hub_key, place: i.location || i.station || '' })}
+                    onPickupCode={i => openForm('pickup', { key: i.hub_key, code: i.pickup_code_manual || '' })}
                     onPick={pickPackage}
                     onUnpick={unpickPackage}
                     onFollow={k => void packageAction('/api/v1/pick_follow', k)} />)}
@@ -1764,6 +1809,7 @@ export default function App() {
                     canHide={!!user && (isAdmin || i.owner_id === user.id)}
                     onHide={(k, v) => void toggleHidden(k, v)}
                     onLocation={i => openForm('location', { key: i.hub_key, place: i.location || i.station || '' })}
+                    onPickupCode={i => openForm('pickup', { key: i.hub_key, code: i.pickup_code_manual || '' })}
                     onPick={pickPackage}
                     onUnpick={unpickPackage}
                     onFollow={k => void packageAction('/api/v1/pick_follow', k)} />)}
@@ -2444,7 +2490,7 @@ export default function App() {
           title={({ cookie: 'Cookie 导入', join: '凭邀请码入组', invite: '生成群邀请码', 'personal-invite': '生成个人邀请码', requests: '入群申请确认', 'create-group': '创建群组', message: '写留言',
             settings: '个人设置', notify: '提醒设置', profile: '资料与密码', member: '添加组员', members: '群组成员', transfer: '转让组长',
             leave: '退出群组', delete: '申请销户', unbind: '解除平台绑定', manual: '录入取件码',
-            location: '修改存放点' } as Record<string, string>)[formKind] || '表单'}
+            location: '修改存放点', pickup: '填写取件码' } as Record<string, string>)[formKind] || '表单'}
           subtitle={formKind === 'settings'
             ? '账号资料与通知偏好都在这里管理'
             : formKind === 'cookie' ? `${formParams.get('account')} · ${platformName(formParams.get('platform'))}` : undefined}>
@@ -2537,6 +2583,30 @@ export default function App() {
                 <button className="btn btn-accent w-full" disabled={busy} onClick={() => void saveLocation()}>
                   保存存放点
                 </button>
+              </>
+            )}
+
+            {formKind === 'pickup' && (
+              <>
+                <p className="rounded-xl bg-slate-50 px-3 py-2.5 text-xs leading-relaxed text-slate-600">
+                  平台还没扫到取件码时可以先手动填写。之后采集器扫到真实取件码会自动替换；
+                  一直扫不到，就继续用你填的这个。
+                </p>
+                <Field label="取件码" hint="数字、字母或驿站常见格式均可，最长 64 个字符。">
+                  <input className="input font-mono tracking-widest" value={pickupDraft}
+                    onChange={e => setPickupDraft(e.target.value)}
+                    placeholder="例如：3-2-108" maxLength={64} />
+                </Field>
+                <div className="flex gap-2">
+                  <button className="btn btn-accent flex-1" disabled={busy} onClick={() => void savePickupCode()}>
+                    保存取件码
+                  </button>
+                  {pickupDraft.trim() && (
+                    <button className="btn" disabled={busy} onClick={() => void clearPickupCode()}>
+                      清除手动填写
+                    </button>
+                  )}
+                </div>
               </>
             )}
 
