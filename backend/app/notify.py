@@ -26,6 +26,15 @@ EMAIL_RE = re.compile(r"^[^\s@<>]+@[^\s@<>]+\.[^\s@<>]+$")
 BARK_KEY_RE = re.compile(r"^[A-Za-z0-9_\-]{6,128}$")
 TELEGRAM_TARGET_RE = re.compile(r"^(\d{6,15}:[A-Za-z0-9_-]{30,})\|(-?\d{5,15})$")
 CHANNEL_IDS = ("bark", "email", "telegram", "wecom", "dingtalk", "webhook")
+# 部分自建服务（如自建 Bark 及其前置反代/CDN/WAF）会屏蔽 urllib 默认的
+# 「Python-urllib/x.y」User-Agent，返回 403；官方 api.day.app 无此限制。
+# 统一带一个常见的浏览器 UA，避免自建渠道发送失败（官方渠道同样兼容）。
+HTTP_HEADERS = {
+    "User-Agent": ("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) "
+                   "AppleWebKit/537.36 (KHTML, like Gecko) "
+                   "Chrome/120.0.0.0 Safari/537.36"),
+    "Accept": "*/*",
+}
 CHANNEL_LABELS = {
     "bark": "Bark 地址", "email": "邮箱地址", "telegram": "Telegram Token|Chat ID",
     "wecom": "企业微信机器人地址", "dingtalk": "钉钉机器人地址", "webhook": "Webhook 地址",
@@ -101,7 +110,7 @@ def send_bark(target: str, text: str, title: str = "") -> bool:
     try:
         req = urllib.request.Request(
             url, data=payload,
-            headers={"Content-Type": "application/json; charset=utf-8"})
+            headers={**HTTP_HEADERS, "Content-Type": "application/json; charset=utf-8"})
         with urllib.request.urlopen(req, timeout=12) as r:
             return 200 <= r.status < 300
     except Exception as exc:
@@ -114,7 +123,7 @@ def _post_json(url: str, payload: dict, *, headers: dict | None = None,
     """POST JSON 并解析 JSON 响应；非 2xx 或非 JSON 返回 None。"""
     req = urllib.request.Request(
         url, data=json.dumps(payload, ensure_ascii=False).encode(),
-        headers={"Content-Type": "application/json", **(headers or {})})
+        headers={**HTTP_HEADERS, "Content-Type": "application/json", **(headers or {})})
     try:
         with urllib.request.urlopen(req, timeout=timeout) as resp:
             if not (200 <= resp.status < 300):
@@ -139,7 +148,7 @@ def send_telegram(target: str, text: str, title: str = "") -> bool:
         }).encode()
         req = urllib.request.Request(
             url, data=data,
-            headers={"Content-Type": "application/x-www-form-urlencoded"})
+            headers={**HTTP_HEADERS, "Content-Type": "application/x-www-form-urlencoded"})
         with urllib.request.urlopen(req, timeout=12) as resp:
             body = json.loads(resp.read().decode("utf-8", "replace"))
             return bool(body.get("ok"))
@@ -236,7 +245,7 @@ def send_webhook(target: str, text: str, title: str = "") -> bool:
     try:
         req = urllib.request.Request(
             target, data=payload,
-            headers={"Content-Type": "application/json; charset=utf-8"})
+            headers={**HTTP_HEADERS, "Content-Type": "application/json; charset=utf-8"})
         with urllib.request.urlopen(req, timeout=12) as r:
             return 200 <= r.status < 300
     except Exception as exc:
