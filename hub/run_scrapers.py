@@ -400,6 +400,18 @@ def _login_worker(cfg: dict, account: str, platform: str, gen: str = "",
                 if stale():
                     return
                 if entered:
+                    # 最后一道真校验：wait_login 已判成功，这里再确认一次页面身份。
+                    # 绝不把没扫过码 / 已失效的会话写成「绑定成功」（2026-12-04 京东误判）。
+                    try:
+                        really_in = s.login_confirmed(ctx)
+                    except Exception as exc:
+                        really_in = False
+                        log(f"{key} 绑定前真校验异常：{type(exc).__name__}: {exc}")
+                    if not really_in:
+                        log(f"{key} 登录真校验未通过，拒绝保存登录态")
+                        _set_task(key, state="error",
+                                  message="登录校验未通过，请重新扫码或改用 Cookie 导入")
+                        return
                     s.save_state(ctx)
                     bind_time(cfg, key)
                     # 扫码成功的瞬间就把「登录态正常」写进状态文件，
@@ -436,6 +448,9 @@ def _login_worker(cfg: dict, account: str, platform: str, gen: str = "",
                         alerting.should_notify(notify_state, key, "ok")
                     except Exception:
                         pass
+                    # 清掉后端「当日已提醒」标记：下次再过期还要能收到留言+渠道通知。
+                    report_login_expired(cfg, account, platform, s.display,
+                                         recovered=True)
                     if arr > 0:
                         tail = f"，已拉取 {arr} 件待取"
                     elif total >= 0:
@@ -657,6 +672,10 @@ def import_cookie_state(cfg: dict, account: str, platform: str,
             verified = None
             log(f"{key} Cookie 校验失败：{type(exc).__name__}: {exc}")
 
+    # 导入成功等价于恢复登录：清掉后端「当日已提醒」标记，下次过期还能再提醒。
+    report_login_expired(cfg, account, platform,
+                         getattr(SCRAPERS[platform], "display", platform),
+                         recovered=True)
     log(f"{key} Cookie 导入成功：{len(cookies)} 项，校验={verified}")
     return {"ok": True, "account": account, "platform": platform,
             "count": len(cookies), "verified": verified,
@@ -711,6 +730,10 @@ def unbind_state(cfg: dict, account: str, platform: str, cfg_path: str = "") -> 
     _drop("bind_times.json", "绑定时间")
     _drop("last_status.json", "登录状态")
     _drop("login_notify.json", "通知记录")
+    # 后端「当日已提醒」标记一并清掉，避免重新绑定后当天再过期收不到提醒。
+    report_login_expired(cfg, account, platform,
+                         getattr(SCRAPERS[platform], "display", platform),
+                         recovered=True)
 
     # 3) 终止正在进行的扫码任务，避免旧 worker 把登录态又写回来
     with _LOGIN_LOCK:
@@ -722,6 +745,39 @@ def unbind_state(cfg: dict, account: str, platform: str, cfg_path: str = "") -> 
     log(f"{key} 已解绑（清理：{'、'.join(removed) or '无需清理'}）")
     return {"ok": True, "account": account, "platform": platform,
             "removed": removed, "message": "已解绑，历史取件记录保留"}
+
+
+def _cookie_preview(state_file: Path, platform: str) -> tuple[list[str], str, str]:
+    """从 storage_state 里读出已识别的 Cookie，仅回传名字 + 脱敏前缀。
+
+    不回传完整值：Cookie 等同于登录凭证，前端只用来确认「确实绑定了哪些 Cookie」。
+    """
+    if not state_file.exists():
+        return [], "", ""
+    try:
+        data = json.loads(state_file.read_text(encoding="utf-8")) or {}
+        cookies = data.get("cookies") or []
+    except Exception:
+        return [], "", ""
+    found: dict[str, str] = {}
+    for c in cookies:
+        name = str(c.get("name") or "")
+        value = str(c.get("value") or "")
+        if not name or name in found:
+            continue
+        # 只露前 4 位，剩下的用 … 代替；短值全部打码。
+        mask = (value[:4] + "…") if len(value) > 4 else "••••"
+        found[name] = mask
+    names = list(found)[:24]
+    preview = "; ".join(f"{n}={found[n]}" for n in names[:8])
+    try:
+        from scrapers import LOGIN_COOKIES
+        groups = LOGIN_COOKIES.get(platform, [])
+        hit = next((g for g in groups if all(n in found for n in g)), [])
+        key_text = " + ".join(hit) if hit else ""
+    except Exception:
+        key_text = ""
+    return names, preview, key_text
 
 
 def list_accounts(cfg: dict) -> list[dict]:
@@ -748,6 +804,7 @@ def list_accounts(cfg: dict) -> list[dict]:
                 except OSError:
                     pass
             _rec = _status.get(f"{aid}_{pname}") or {}
+            cookie_names, cookie_preview, key_cookies = _cookie_preview(f, pname)
             try:
                 _bf = state_dir / "bind_times.json"
                 _bt = (json.loads(_bf.read_text(encoding="utf-8"))
@@ -766,6 +823,10 @@ def list_accounts(cfg: dict) -> list[dict]:
                 "checked_at": (time.strftime("%Y-%m-%d %H:%M",
                                              time.localtime(_rec["ts"])) if _rec.get("ts") else ""),
                 "note": _rec.get("note", ""),
+                "cookie_count": len(cookie_names),
+                "cookie_names": cookie_names,
+                "cookie_preview": cookie_preview,
+                "key_cookies": key_cookies,
             })
     return out
 
@@ -1093,19 +1154,52 @@ def hub_alert(cfg: dict, text: str, title: str = "账号提醒") -> None:
         log(f"[alert] 提醒推送失败：{exc}")
 
 
-def login_alert(cfg: dict, key: str, label: str, display: str, ok: bool) -> None:
+def report_login_expired(cfg: dict, account: str, platform: str, display: str,
+                         note: str = "", recovered: bool = False) -> None:
+    """把登录态失效/恢复同步给后端：写系统留言 + 走用户自己的通知渠道。
+
+    后端按「账号+平台+当天」去重，所以这里每轮都可以放心调用；
+    扫码成功后带 recovered=1 再调一次，清掉标记，下次失效还能再提醒。
+    """
+    hub = cfg.get("hub") or {}
+    url = (hub.get("url") or "").rstrip("/")
+    if not url:
+        return
+    req = request.Request(
+        f"{url}/api/v1/login-expired",
+        data=json.dumps({"account": account, "platform": platform,
+                         "display": display, "note": note,
+                         "recovered": bool(recovered)}).encode(),
+        method="POST",
+        headers={"Content-Type": "application/json",
+                 "X-Hub-Token": hub.get("token", "")},
+    )
+    try:
+        with request.urlopen(req, timeout=10) as r:
+            log(f"[login-expired] {account}_{platform} "
+                f"{'恢复' if recovered else '失效'} → hub {r.status}")
+    except Exception as exc:
+        log(f"[login-expired] 同步失败：{exc}")
+
+
+def login_alert(cfg: dict, key: str, label: str, display: str, ok: bool,
+                account: str = "", platform: str = "", note: str = "") -> None:
     """登录态变化时提醒一次；持续失效按 12h 冷却重复提醒。"""
     state_path = Path(cfg.get("state_dir") or (HERE / "state")) / "login_notify.json"
     state = "ok" if ok else "lost"
-    if not alerting.should_notify(state_path, key, state):
-        return
-    web = (cfg.get("web_url") or WEB_URL).rstrip("/")
-    if ok:
-        text = f"✅ {label} 的{display}登录已恢复，抓取继续。"
-    else:
-        text = (f"⚠️ {label} 的{display}登录态已失效，该平台抓取暂停。\n"
-                f"打开 {web} → 账号绑定 → 点「{display}」重新扫码。")
-    hub_alert(cfg, text)
+    changed = alerting.should_notify(state_path, key, state)
+    if changed:
+        web = (cfg.get("web_url") or WEB_URL).rstrip("/")
+        if ok:
+            text = f"✅ {label} 的{display}登录已恢复，抓取继续。"
+        else:
+            text = (f"⚠️ {label} 的{display}已过期，请重新扫码登录，该平台抓取暂停。\n"
+                    f"打开 {web} → 平台账号 → 点「{display}」重新扫码。")
+        hub_alert(cfg, text)
+    # 个人渠道 + 站内留言：不受 12h 冷却限制，由后端按天去重。
+    if account and platform:
+        report_login_expired(cfg, account, platform, display, note,
+                             recovered=ok)
 
 
 def ask_login(cfg: dict, key: str, account_label: str, platform_display: str,
@@ -1156,12 +1250,22 @@ def run_once(cfg: dict) -> None:
                     ctx = s.open_context(pw)
                     res = s.scrape(ctx)
                     # res.note：平台自己给的失效原因（v1.3.3，拼多多会写
-                    # 「页面无绑定手机号，已静默登出」），没有就用通用文案
+                    # 「页面无绑定手机号，已静默登出」），没有就用通用文案。
+                    # 前端「平台账号」卡片直接展示这条 note，所以要写成用户看得懂的
+                    # 「XX已过期，请重新扫码登录」，而不是「登录态失效」这种黑话。
+                    raw_note = (res.note or "").strip()
+                    lost_note = f"{s.display}已过期，请重新扫码登录"
+                    if raw_note and raw_note != "登录态失效":
+                        lost_note += f"（{raw_note[:80]}）"
                     set_status(cfg, key, res.logged_in,
-                               "" if res.logged_in else (res.note or "登录态失效"))
+                               "" if res.logged_in else lost_note)
                     if not res.logged_in:
+                        # 无论是否就地等扫码，都要把失效同步给后端（站内留言+个人渠道）。
+                        # 后端按天去重，每 15 分钟一轮不会刷屏。
+                        report_login_expired(cfg, aid, pname, s.display,
+                                             note=raw_note or lost_note)
                         if not wait_on_login:
-                            log(f"{key} 登录态失效（{res.note or '未说明'}），"
+                            log(f"{key} 登录态失效（{raw_note or '未说明'}），"
                                 f"出码待扫码（Web/APP 端点「重新扫码」）")
                             login_alert(cfg, key, label, s.display, ok=False)
                             continue
@@ -1187,7 +1291,8 @@ def run_once(cfg: dict) -> None:
                     if ctx:
                         s.save_state(ctx)
                         bind_time(cfg, key)
-                    login_alert(cfg, key, label, s.display, ok=True)
+                    login_alert(cfg, key, label, s.display, ok=True,
+                                account=aid, platform=pname)
                     # 无论是否命中都上报全量快照。
                     # 原因：平台把已取走的件从「待取件」列表移走后，页面里就查不到取件码了。
                     # 若只在命中时上报，那件会永远停在 hub 的 arrived 状态，

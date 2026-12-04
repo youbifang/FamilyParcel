@@ -951,8 +951,11 @@ class Auth:
 
     def _note_rows(self, gid: str | None = None) -> list[dict]:
         """留言统一查询：带发送人、接收人、组名，不做权限 / 搜索过滤。"""
-        sql = ("SELECT n.*,u.username from_name,t.username to_name,g.name group_name "
-               "FROM notes n JOIN users u ON u.id=n.from_id "
+        # LEFT JOIN users：登录过期等系统留言的 from_id 是虚拟的 'system'，
+        # 用内连接会把这条提醒整条过滤掉，用户在「留言」页永远看不到。
+        sql = ("SELECT n.*,COALESCE(u.username,'系统通知') from_name,"
+               "t.username to_name,g.name group_name "
+               "FROM notes n LEFT JOIN users u ON u.id=n.from_id "
                "LEFT JOIN users t ON t.id=n.to_id "
                "LEFT JOIN groups g ON g.id=n.group_id ")
         where, params = self._note_group_filter(gid)

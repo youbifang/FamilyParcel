@@ -127,6 +127,12 @@ export type BindAccount = {
   bound: boolean
   valid: boolean | null
   bound_at: string | null
+  note?: string
+  checked_at?: string
+  cookie_count?: number
+  cookie_names?: string[]
+  cookie_preview?: string
+  key_cookies?: string
 }
 
 export type Version = { version: string; changelog: { version: string; date: string; note: string }[] }

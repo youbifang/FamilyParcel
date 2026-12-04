@@ -779,6 +779,77 @@ def alert(request: Request, body: dict = Body(default={})):
     return ok({"sent": bool(success)})
 
 
+# ---------------------------------------------------------------- 登录态过期提醒
+# 采集器每 15 分钟检测一次登录态，失效时回调本接口：
+#   1) 给账号主人写一条系统留言（「留言」页可见），
+#   2) 按主人自己配置的渠道（Bark/Telegram/…）推一次提醒，
+#   3) 用 meta 表按「账号+平台+失效日期」去重，避免 15 分钟一轮刷屏；
+#      重新扫码成功后采集器会带 recovered=1 回调，清除当日标记以便下次失效还能提醒。
+LOGIN_EXPIRED_NOTIFY_KEY = "login_expired_notice"
+
+
+@app.post("/api/v1/login-expired")
+def login_expired(request: Request, body: dict = Body(default={})):
+    require_machine(request)
+    account = str(body.get("account") or "").strip().lower()
+    platform = str(body.get("platform") or "").strip().lower()
+    display = str(body.get("display") or "").strip() or platform
+    note = str(body.get("note") or "").strip()
+    recovered = bool(body.get("recovered"))
+    if not account or not platform:
+        return fail(400, "account 和 platform 不能为空")
+    user = HUB.auth.user(account)
+    if not user:
+        return ok({"skipped": "用户不存在"})
+
+    # 恢复登录：清掉当日失效标记，下次再失效可以重新提醒。
+    day = core.now_iso()[:10]
+    mark = f"{LOGIN_EXPIRED_NOTIFY_KEY}:{account}:{platform}:{day}"
+    if recovered:
+        try:
+            HUB.auth.db.execute("DELETE FROM meta WHERE k=?", (mark,))
+            HUB.auth.db.commit()
+        except Exception as exc:
+            core.log(f"[login-expired] 清除提醒标记失败：{exc}")
+        return ok({"cleared": True})
+
+    # 同一账号同一平台同一天只提醒一次。
+    try:
+        if HUB.auth.db.execute("SELECT 1 FROM meta WHERE k=?", (mark,)).fetchone():
+            return ok({"sent": False, "reason": "今日已提醒"})
+    except Exception:
+        pass
+
+    uname = user["username"] or account
+    reason = f"（{note}）" if note and note != f"{display}登录态已失效" else ""
+    text = f"⚠️ {display}已过期，请重新扫码登录{reason}。"
+    hint = f"{display}登录已过期，采集已暂停。请到「平台账号 → 重新扫码」重新登录。"
+    if note:
+        hint += f"\n原因：{note}"
+
+    # 系统留言：只发给本人，不惊动组内其他人。
+    gid = user["group_id"] or self_gid(account)
+    try:
+        HUB.auth.db.execute(
+            "INSERT INTO notes(group_id,from_id,to_id,text,created_at) VALUES(?,?,?,?,?)",
+            (gid, "system", account, hint, core.now_iso()))
+        HUB.auth.db.commit()
+    except Exception as exc:
+        core.log(f"[login-expired] 写入系统留言失败：{exc}")
+
+    # event_key 带精确时间戳，让每次真实提醒都是新事件；按天去重由上面的 mark 负责。
+    # 否则恢复后再失效时，notify_once 的旧标记会把渠道通知吞掉。
+    notify_event(f"login-expired:{account}:{platform}:{core.now_iso()}:{secrets.token_hex(4)}",
+                 account, text, "平台登录过期")
+    try:
+        HUB.auth.db.execute("INSERT OR REPLACE INTO meta(k,v) VALUES(?,?)", (mark, core.now_iso()))
+        HUB.auth.db.commit()
+    except Exception as exc:
+        core.log(f"[login-expired] 记录提醒标记失败：{exc}")
+    core.log(f"[login-expired] {uname} · {display} 已提醒（留言+渠道）")
+    return ok({"sent": True})
+
+
 # ---------------------------------------------------------------- 管理员查询
 @app.get("/api/v1/admin/users")
 def admin_users(request: Request):

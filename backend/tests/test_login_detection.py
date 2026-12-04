@@ -1,11 +1,11 @@
-"""扫码登录判定测试：覆盖京东新版 cookie 改名 + 页面 URL 兜底。
+"""扫码登录判定测试：覆盖京东新版 cookie 改名 + 页面 URL 兜底 + 假成功防护。
 
-2026-12-04 用户报障：京东/拼多多页面已登录成功、关键 cookie 也拿到了，
-但 wait_login 一直超时不保存 state。根因：
-- 京东扫码改走 aq.jd.com 安全验证，不再下发 pt_key/pt_pin，
-  旧 is_logged_in 永远 False；
-- 拼多多 phoneList 中间态误判失效。
-修复：新增 LOGIN_COOKIES 新版组合 + LOGGED_IN_URL_PARTS + login_redirect_ok。
+2026-12-04 两轮报障：
+1) 京东/拼多多页面已登录、cookie 也拿到了，但 wait_login 一直超时；
+   修复：新增 LOGIN_COOKIES 新版组合 + LOGGED_IN_URL_PARTS + login_redirect_ok。
+2) 京东改成从 home.jd.com 入口出码后，人没扫码就报「绑定成功」；
+   根因：未登录也停在 home.jd.com，旧逻辑把 URL 兜底直接当成功。
+   修复：京东改走 passport 扫码页；成功必须「cookie 指纹变化 + 真校验通过」。
 """
 from __future__ import annotations
 
@@ -13,6 +13,7 @@ import sys
 import types
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 # scrapers.py 顶部 import playwright；本测试只验证登录判定纯逻辑，
 # 不需要真实浏览器。本机/CI 未装 playwright 时注入桩模块，避免 import 失败。
@@ -99,6 +100,142 @@ class LoginDetectionTest(unittest.TestCase):
         s = TaobaoScraper("tester", Path("/tmp"), Path("/tmp"))
         self.assertTrue(s.login_redirect_ok(
             _FakePage("https://i.taobao.com/my_itaobao")))
+
+
+class _FakeJdPage:
+    def __init__(self, text: str, url: str = "https://trade.m.jd.com/order/orderlist_jdm.shtml"):
+        self.text = text
+        self.url = url
+
+    def goto(self, *a, **kw):
+        pass
+
+    def wait_for_timeout(self, *a, **kw):
+        pass
+
+    def inner_text(self, *a, **kw):
+        return self.text
+
+    def close(self):
+        pass
+
+
+class _FakeCtxPage:
+    def __init__(self, names: list[str], page: _FakeJdPage):
+        self._names = names
+        self._page = page
+
+    def cookies(self):
+        return [{"name": n} for n in self._names]
+
+    def new_page(self):
+        return self._page
+
+
+class JdRealLoginTest(unittest.TestCase):
+    def test_jd_uses_passport_login_page(self):
+        from scrapers import LOGIN_URLS, JdScraper
+        url = LOGIN_URLS.get("jd", "")
+        self.assertIn("passport.jd.com", url)
+        s = JdScraper("t", Path("/tmp"), Path("/tmp"))
+        # 登录页绝不能被 login_redirect_ok 当成「已登录」
+        self.assertFalse(s.login_redirect_ok(_FakePage(url)))
+
+    def test_jd_confirm_rejects_anonymous_order_page(self):
+        from scrapers import JdScraper
+        s = JdScraper("t", Path("/tmp"), Path("/tmp"))
+        ctx = _FakeCtxPage(["JSESSIONID", "__jda"],
+                           _FakeJdPage("你好，请登录  免费注册  立即登录"))
+        self.assertFalse(s.login_confirmed(ctx), "匿名页不能算真登录")
+
+    def test_jd_confirm_accepts_real_order_page(self):
+        from scrapers import JdScraper
+        s = JdScraper("t", Path("/tmp"), Path("/tmp"))
+        ctx = _FakeCtxPage(["JSESSIONID", "__jda"],
+                           _FakeJdPage("我的京东  我的订单  待收货 2"))
+        self.assertTrue(s.login_confirmed(ctx), "订单页出现真实身份才算登录")
+
+    def test_no_cookie_change_never_counts_as_login(self):
+        """人没扫码、cookie 没变：即使 URL 看着像落地页，也绝不能报成功。"""
+        import scrapers
+        from scrapers import JdScraper
+
+        class Stub(JdScraper):
+            def __init__(self):
+                super().__init__("t", Path("/tmp"), Path("/tmp"))
+                self.confirm_calls = 0
+
+            def _refresh_qr_if_needed(self, page):
+                pass
+
+            def _shot(self, page, timeout=12.0):
+                return b"png"
+
+            def is_logged_in(self, ctx):
+                return True
+
+            def login_redirect_ok(self, page):
+                return True
+
+            def _cookie_fingerprint(self, ctx):
+                return {"same": "1"}
+
+            def login_confirmed(self, ctx):
+                self.confirm_calls += 1
+                return True
+
+        s = Stub()
+        clock = [0.0]
+        with patch.object(scrapers.time, "time", lambda: clock[0]), \
+                patch.object(scrapers.time, "sleep",
+                             lambda sec: clock.__setitem__(0, clock[0] + sec)), \
+                patch.object(scrapers, "atomic_write", lambda *a, **k: None):
+            ok = s.wait_login(_FakeCtxPage([], _FakePage("https://home.jd.com/")),
+                              _FakePage("https://home.jd.com/"), Path("/tmp/q.png"),
+                              timeout=40, interval=15)
+        self.assertFalse(ok)
+        self.assertEqual(s.confirm_calls, 0)
+
+    def test_cookie_change_triggers_real_confirm(self):
+        import scrapers
+        from scrapers import JdScraper
+
+        class Stub(JdScraper):
+            def __init__(self):
+                super().__init__("t", Path("/tmp"), Path("/tmp"))
+                self.fp = iter([{"same": "1"}, {"same": "1"}, {"new": "2"}])
+                self.confirm_calls = 0
+
+            def _refresh_qr_if_needed(self, page):
+                pass
+
+            def _shot(self, page, timeout=12.0):
+                return b"png"
+
+            def is_logged_in(self, ctx):
+                return True
+
+            def login_redirect_ok(self, page):
+                return True
+
+            def _cookie_fingerprint(self, ctx):
+                return next(self.fp, {"new": "2"})
+
+            def login_confirmed(self, ctx):
+                self.confirm_calls += 1
+                return True
+
+        s = Stub()
+        clock = [0.0]
+        with patch.object(scrapers.time, "time", lambda: clock[0]), \
+                patch.object(scrapers.time, "sleep",
+                             lambda sec: clock.__setitem__(0, clock[0] + sec)), \
+                patch.object(scrapers, "atomic_write", lambda *a, **k: None):
+            ok = s.wait_login(_FakeCtxPage([], _FakePage("https://home.jd.com/")),
+                              _FakePage("https://home.jd.com/"), Path("/tmp/q.png"),
+                              timeout=40, interval=15)
+        self.assertTrue(ok)
+        self.assertEqual(s.confirm_calls, 1)
 
 
 if __name__ == "__main__":

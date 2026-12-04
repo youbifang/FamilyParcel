@@ -143,6 +143,11 @@ ENTRY_URLS = {
 LOGIN_URLS = {
     "pdd": "https://mobile.pinduoduo.com/login.html",
     "taobao": "https://login.taobao.com/",
+    # 京东必须走真正的扫码登录页，不能用 home.jd.com 入口页：
+    # home.jd.com 未登录时也停在这个域名下，login_redirect_ok 会把它当成
+    # 「已登录落地页」，于是 wait_login 第一轮就报成功（人根本没扫码）。
+    # passport 登录页才会渲染二维码，扫码成功后才跳去 www/home.jd.com。
+    "jd": "https://passport.jd.com/new/login.aspx",
     # "kuaishou": "https://www.kuaishou.com/",
     # "douyin": "https://www.douyin.com/",
     # "dewu": "https://www.dewu.com/",
@@ -572,19 +577,25 @@ class Scraper:
                     on_tick(ctx, page)
                 except Exception:
                     pass
-            # cookie 判定 或「页面已跳到登录后业务页」兜底，任一满足就继续做真校验。
-            # 京东 2026-12 扫码后不再下发 pt_key/pt_pin，只靠 cookie 名会永远卡在
-            # 这里直到超时（实测：页面已到 home.jd.com 却判未登录）。
+            # cookie 判定 或「页面已跳到登录后业务页」只用来触发真校验，
+            # 绝不能直接当成功信号。
+            # 2026-12-04 用户实测：京东从 home.jd.com 入口出码时，未扫码就停在
+            # 这个「业务页」域名下，旧逻辑 `if by_url: return True` 第一轮就报
+            # 「绑定成功」，但 state 里根本没有登录 cookie。现在必须同时满足：
+            #   1) cookie 指纹变了（人真的扫了码 / 在协助画面里登录了）；
+            #   2) login_confirmed 真校验通过（看页面身份，不只看 cookie 名）。
             by_cookie = self.is_logged_in(ctx)
             by_url = self.login_redirect_ok(page)
             if not by_cookie and not by_url:
                 continue
-            now = time.time()
             scanned = self._cookie_fingerprint(ctx) != baseline
-            if not scanned and now - last_confirm < confirm_every:
+            if not scanned:
+                continue
+            now = time.time()
+            if now - last_confirm < confirm_every:
                 continue
             last_confirm = now
-            if by_url or self.login_confirmed(ctx):
+            if self.login_confirmed(ctx):
                 try:
                     atomic_write(png_path, self._shot(page, timeout=1.5))
                 except Exception:
@@ -601,9 +612,12 @@ class Scraper:
             return {}
 
     def login_confirmed(self, ctx: BrowserContext) -> bool:
-        """扫码后的**真校验**。默认退回 cookie 名判断（对淘宝/京东够用）。
+        """扫码后的**真校验**。默认退回 cookie 名判断（淘宝可用这种稳定组合）。
 
-        拼多多必须覆盖它——那里的 cookie 名不代表会话有效，见 [wait_login] 的说明。
+        拼多多和京东都覆盖了它：
+        - 拼多多 cookie 名在会话失效后仍然存在（phoneList 中间态）；
+        - 京东新版 cookie 改名，匿名访问 home.jd.com 也会下发 JSESSIONID/__jda。
+        这两家只看 cookie 名会「没扫就绑定成功」，必须看页面里的真实身份。
         """
         return self.is_logged_in(ctx)
 
@@ -737,6 +751,38 @@ class TaobaoScraper(Scraper):
 class JdScraper(Scraper):
     platform = "jd"
     display = "京东"
+
+    def login_confirmed(self, ctx: BrowserContext) -> bool:
+        """京东真校验：打开订单页看是否真的登录，不只看 cookie 名。
+
+        京东 2026-12 起扫码后不再下发 pt_key/pt_pin，而匿名访问
+        home.jd.com 也会下发 JSESSIONID/__jda —— 老组合会误判「没扫也登录」。
+        页面里的「你好，请登录 / 立即登录」和「我的订单 / 待收货」才是可靠信号。
+        """
+        if not self.is_logged_in(ctx):
+            return False
+        page = ctx.new_page()
+        try:
+            page.goto("https://trade.m.jd.com/order/orderlist_jdm.shtml",
+                      wait_until="domcontentloaded", timeout=60_000)
+            page.wait_for_timeout(3_000)
+            url = (page.url or "").lower()
+            if any(bad in url for bad in ("passport.", "login", "signin")):
+                return False
+            try:
+                text = page.inner_text("body") or ""
+            except Exception:
+                return False
+            if "请登录" in text and "我的订单" not in text:
+                return False
+            return any(k in text for k in ("我的订单", "待收货", "待付款", "待评价", "订单"))
+        except Exception:
+            return False
+        finally:
+            try:
+                page.close()
+            except Exception:
+                pass
 
     def scrape(self, ctx: BrowserContext) -> ScrapeResult:
         """京东：打开订单页，监听 orderList 响应，按原项目规则解析。"""

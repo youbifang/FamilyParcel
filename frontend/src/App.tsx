@@ -362,6 +362,8 @@ function PackageCard({ item, onPick, onUnpick, onFollow, onHide, onLocation, can
 }) {
   const picked = item.status === 'picked'
   const fresh = freshnessLabel(item)
+  // 已取件也要看到码：没有取件码时退回运单号（与推送口径一致），别只写「待出码」。
+  const codeText = item.pickup_code || item.tracking || '待出码'
   return (
     <div className={`card rise p-4 transition hover:border-slate-300 sm:p-5 ${item.hidden ? 'border-slate-900/15 bg-slate-50/40' : ''} ${fresh?.text === '超时未取' ? 'border-rose-200' : ''}`}>
       <div className="flex flex-wrap items-start justify-between gap-3">
@@ -369,8 +371,9 @@ function PackageCard({ item, onPick, onUnpick, onFollow, onHide, onLocation, can
           <PlatformMark platform={item.platform} size={40} />
           <div className="min-w-0">
             <div className="flex flex-wrap items-center gap-2">
-              <span className={`font-mono text-xl font-semibold tracking-[.02em] ${item.pickup_code ? 'text-slate-900' : 'text-slate-400'}`}>
-                {item.pickup_code || '待出码'}
+              <span className={`font-mono text-xl font-semibold tracking-[.02em] ${item.pickup_code ? 'text-slate-900' : item.tracking ? 'text-slate-600' : 'text-slate-400'}`}
+                title={item.pickup_code ? '取件码' : item.tracking ? '无取件码，显示运单号' : '平台尚未回传取件码'}>
+                {codeText}
               </span>
               <StatusBadge item={item} />
               {item.hidden && <span className="badge ring-1 border-slate-300 bg-slate-900 text-white"><Icon name="eyeoff" className="h-3 w-3" />私密</span>}
@@ -407,19 +410,26 @@ function PackageCard({ item, onPick, onUnpick, onFollow, onHide, onLocation, can
           )}
         </div>
       </div>
-      <div className="mt-4 grid gap-2 border-t border-slate-100 pt-3 text-xs text-slate-500 sm:grid-cols-3">
+      <div className="mt-4 grid gap-x-3 gap-y-1.5 border-t border-slate-100 pt-3 text-[11px] leading-5 text-slate-500 sm:grid-cols-2 lg:grid-cols-4">
         <div className="flex min-w-0 items-center gap-1">
-          <span className="mr-1 shrink-0 text-slate-400">存放点</span>
+          <span className="mr-0.5 shrink-0 text-slate-400">存放点</span>
           <span className="truncate" title={item.location || item.station || ''}>
             {item.location || item.station || '未识别'}
           </span>
           {canHide && (
-            <button className="btn shrink-0 px-1.5 py-1 text-[11px]" title="识别不准？手动修改存放点"
+            <button className="btn shrink-0 px-1.5 py-0.5 text-[10px]" title="识别不准？手动修改存放点"
               onClick={() => onLocation(item)}>修改</button>
           )}
         </div>
-        <div className="truncate"><span className="mr-1.5 text-slate-400">商品</span>{item.goods || '—'}</div>
-        <div><span className="mr-1.5 text-slate-400">{picked ? '取件' : '到件'}</span>{fmtTime(picked ? item.picked_at : (item.arrived_at || item.first_seen))}</div>
+        <div className="min-w-0 truncate" title={item.goods || ''}>
+          <span className="mr-1.5 text-slate-400">商品</span>{item.goods || '—'}
+        </div>
+        <div className="whitespace-nowrap" title={item.arrived_at ? '平台回传的到站时间' : '首次抓到这件的时间'}>
+          <span className="mr-1.5 text-slate-400">送达</span>{fmtTime(item.arrived_at || item.first_seen)}
+        </div>
+        <div className="whitespace-nowrap">
+          <span className="mr-1.5 text-slate-400">签收</span>{fmtTime(item.picked_at)}
+        </div>
       </div>
     </div>
   )
@@ -2042,9 +2052,22 @@ export default function App() {
                                   <p className="mt-0.5 truncate text-[11px] text-slate-400">
                                     {a.bound_at ? `绑定于 ${fmtTime(a.bound_at)}` : '登录状态由采集器检测'}
                                   </p>
+                                  {!!a.cookie_count && (
+                                    <p className="mt-0.5 truncate text-[10px] text-slate-400"
+                                      title={a.cookie_preview || a.cookie_names?.join(', ') || ''}>
+                                      Cookie {a.cookie_count} 项
+                                      {a.key_cookies ? ` · 识别 ${a.key_cookies}` : ''}
+                                    </p>
+                                  )}
+                                  {a.valid === false && (
+                                    <p className="mt-1 flex items-start gap-1 text-[11px] font-medium leading-relaxed text-rose-600">
+                                      <Icon name="info" className="mt-px h-3.5 w-3.5 shrink-0" />
+                                      <span>{a.note || `${platformName(a.platform)}已过期，请重新扫码登录`}</span>
+                                    </p>
+                                  )}
                                 </div>
                                 <span className={`badge ${a.valid === false ? 'bg-rose-50 text-rose-600' : 'bg-emerald-50 text-emerald-700'}`}>
-                                  {a.valid === false ? '已失效' : '已绑定'}
+                                  {a.valid === false ? '已过期' : '已绑定'}
                                 </span>
                               </div>
                               <div className="flex flex-wrap items-center gap-2 border-t border-slate-100 px-3.5 py-2">
@@ -2358,6 +2381,24 @@ export default function App() {
                 <p className="rounded-xl bg-slate-50 px-3 py-2.5 text-xs leading-relaxed text-slate-500">
                   在电脑浏览器登录对应平台，按 F12 → Network → 任选一条请求，把请求头里完整的 Cookie 复制进来。
                 </p>
+                {(() => {
+                  const cur = accounts.find(a =>
+                    a.account === formParams.get('account') && a.platform === formParams.get('platform'))
+                  if (!cur?.cookie_count) return null
+                  return (
+                    <div className="rounded-xl border border-emerald-200 bg-emerald-50/40 px-3 py-2.5">
+                      <p className="text-xs font-medium text-emerald-800">
+                        当前已识别 {cur.cookie_count} 项 Cookie
+                        {cur.key_cookies ? `（关键项：${cur.key_cookies}）` : ''}
+                      </p>
+                      <p className="mt-1 break-all font-mono text-[11px] leading-relaxed text-slate-500"
+                        title={cur.cookie_names?.join(', ') || ''}>
+                        {cur.cookie_preview || cur.cookie_names?.join(', ')}
+                      </p>
+                      <p className="mt-1 text-[10px] text-slate-400">出于安全考虑，Cookie 值只显示脱敏前缀；重新粘贴会覆盖当前登录态。</p>
+                    </div>
+                  )
+                })()}
                 <Field label="Cookie 内容">
                   <textarea className="input font-mono text-xs" rows={6} value={cookieText}
                     onChange={e => setCookieText(e.target.value)} placeholder="name=value; name2=value2; ..." />
