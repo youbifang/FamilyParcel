@@ -171,6 +171,24 @@ class NotifyPayloadTest(unittest.TestCase):
         self.assertTrue(ok)
         self.assertEqual(cap["url"], "https://bark.example.com:8443/AbCdEf123456")
 
+    def test_bark_sends_browser_user_agent(self):
+        # 自建 Bark（及前置反代/CDN/WAF）会屏蔽 urllib 默认 UA 返回 403，
+        # 必须带常见浏览器 UA，官方 api.day.app 也兼容。
+        ok, cap = self._capture(
+            "https://bark.example.com/AbCdEf123456?group=example&ttl=600",
+            "自建服务正文", "提醒", notify.send_bark)
+        self.assertTrue(ok)
+        ua = cap["headers"].get("User-agent", "")
+        self.assertIn("Mozilla/5.0", ua, f"请求缺少浏览器 UA，实际头: {cap['headers']}")
+        self.assertNotIn("Python-urllib", ua)
+
+    def test_webhook_sends_browser_user_agent(self):
+        ok, cap = self._capture(
+            "https://example.com/hook", "中文正文内容", "提醒标题", notify.send_webhook)
+        self.assertTrue(ok)
+        ua = cap["headers"].get("User-agent", "")
+        self.assertIn("Mozilla/5.0", ua, f"请求缺少浏览器 UA，实际头: {cap['headers']}")
+
     def test_webhook_utf8_body(self):
         ok, cap = self._capture(
             "https://example.com/hook", "中文正文内容", "提醒标题", notify.send_webhook)
