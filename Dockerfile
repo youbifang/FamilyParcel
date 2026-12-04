@@ -59,7 +59,7 @@ COPY admin-frontend/dist /app/admin
 COPY config.example.json /app/config.example.json
 COPY config.hub.example.json /app/config.hub.example.json
 COPY docker /app/docker
-RUN chmod +x /app/docker/entrypoint.sh /app/docker/start-api.sh \
+RUN chmod +x /app/docker/entrypoint.sh /app/docker/start-api.sh /app/docker/start-scrapers.sh \
  && mkdir -p /app/data
 
 VOLUME ["/app/data"]
