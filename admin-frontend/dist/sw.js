@@ -1,6 +1,6 @@
 /* FamilyParcel PWA Service Worker - 管理后台 */
 /* 作用域限定在 /admin/，与前台 SW 互不干扰 */
-const CACHE = 'familyparcel-admin-shell-v1';
+const CACHE = 'familyparcel-admin-shell-v2';
 const SHELL = '/admin/';
 
 self.addEventListener('install', (event) => {

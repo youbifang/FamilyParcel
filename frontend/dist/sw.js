@@ -1,6 +1,6 @@
 /* FamilyParcel PWA Service Worker - 前台 */
 /* 缓存策略：静态资源 cache-first，API 只走网络，保证取件码实时性 */
-const CACHE = 'familyparcel-shell-v1';
+const CACHE = 'familyparcel-shell-v2';
 const SHELL = '/';
 
 self.addEventListener('install', (event) => {
