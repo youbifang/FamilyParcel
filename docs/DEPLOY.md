@@ -46,7 +46,7 @@ Check status and logs:
 ```bash
 docker ps --filter name=familyparcel
 docker logs -f familyparcel
-curl http://127.0.0.1:8793/health    # {"version":"4.7.2", ...}
+curl http://127.0.0.1:8793/health    # {"version":"4.7.3", ...}
 ```
 
 ### 2.2 Docker Compose (recommended for long-running installs)
@@ -186,7 +186,7 @@ tail -f dump/run.log
 Ready when `启动 run_scrapers` appears and health checks pass:
 
 ```bash
-curl http://127.0.0.1:8793/health    # {"version":"4.7.2", ...}
+curl http://127.0.0.1:8793/health    # {"version":"4.7.3", ...}
 curl http://127.0.0.1:8791/health    # {"ok": true}
 ```
 
@@ -211,11 +211,18 @@ Compose mounts these directories — make sure the Docker user can read/write th
 | `frontend/dist/` | Frontend assets (read-only mount) |
 | `admin-frontend/dist/` | Admin assets (read-only mount) |
 
-If logs show `[permission] ... not writable`, grant read/write on the directory and restart the `familyparcel-hub` container. The admin "Permission Check" page pinpoints issues.
+If logs show `[permission] ... not writable`, grant read/write on the directory and restart the FamilyParcel service. The admin "Permission Check" page pinpoints issues; in the fnOS package it shows the real volume path (e.g. `/vol2/@appdata/familyparcel`) instead of the old source-deploy path.
+
+In the fnOS package, admin "Settings → Avatar Storage" accepts the real NAS path directly, e.g. `/vol2/@appdata/familyparcel/avatars`; it is automatically mapped to `/app/data/avatars` inside the container. `avatars` also works and uses the default directory. Paths left over from a source install (e.g. `/vol1/1000/FamilyParcel/data/avatars`) do not exist inside the container and will break avatar uploads — replace them with one of the two forms above.
 
 ## 7. Changing the server port
 
-Use admin "Overview → Server Port". The system validates range and availability, writes `data/server.port`, and restarts the container on the new port.
+**Single image / fnOS package (recommended):** the container API always listens on 8793; the external port comes from the host mapping. The admin "Overview → Server Port" card is read-only and shows the real external port plus the fixed internal port 8793 — changing it there has no effect:
+
+- Docker: `docker run -p <external>:8793 ...`, or edit the left side of `"external:8793"` in compose. Set `FP_EXTERNAL_PORT=<external>` as well so the admin card matches the access URL;
+- fnOS package: App Center → the app → Settings → Access Port. fnOS checks port availability on install/config change and refuses to start on a conflict. Default external port is 8794 (8793 stays inside the container).
+
+**Source install (host network):** use admin "Overview → Server Port". The system validates range and availability, writes `data/server.port`, and restarts the service on the new port.
 
 ## 8. Switching database (optional)
 

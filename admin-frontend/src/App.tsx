@@ -145,6 +145,7 @@ type Settings = Record<string, string>
 type PortInfo = {
   default_port: number; running_port: number; configured_port: number
   needs_restart: boolean; auto_restart: boolean; restarting: boolean
+  managed: boolean; external_port: number | null; access_port: number
   port_file: string; host_path: string; reserved_ports: number[]
   restart_url: string; front_url: string
 }
@@ -397,6 +398,10 @@ export default function App() {
   }
 
   async function savePort() {
+    if (portInfo?.managed) {
+      notify('单镜像 / 飞牛安装的端口请到应用中心「设置 → 访问端口」修改', 'info')
+      return
+    }
     const raw = portDraft.trim()
     if (!/^\d+$/.test(raw)) { notify('请输入 1024-65535 之间的端口数字', 'error'); return }
     const port = Number(raw)
@@ -611,7 +616,7 @@ export default function App() {
               <div className="card p-5">
                 <h2 className="text-base font-semibold">头像存储</h2>
                 <p className="mt-1 text-xs leading-relaxed text-slate-500">
-                  成员上传的头像保存在此目录。相对路径以 API 项目目录为基准，绝对路径必须是 API 容器内已挂载的路径。
+                  成员上传的头像保存在此目录。飞牛应用可直接填写 NAS 上的真实路径（如 /vol2/@appdata/familyparcel/avatars），系统会自动映射到容器内；也可填写 avatars 使用默认目录。
                 </p>
                 <div className="mt-4 flex gap-2">
                   <input className="input py-1.5 text-xs" value={avatarDir}
@@ -631,44 +636,71 @@ export default function App() {
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div>
                     <h2 className="text-base font-semibold">服务端口</h2>
-                    <p className="mt-1 text-xs text-slate-500">
-                      默认端口 {portInfo?.default_port ?? 8793}。修改后写入端口配置并重启容器，请用新地址访问。
-                    </p>
+                    {portInfo?.managed ? (
+                      <p className="mt-1 text-xs leading-relaxed text-slate-500">
+                        单镜像 / 飞牛安装：外部访问端口由安装向导或 Docker 映射决定，容器内固定 {portInfo.default_port}。此处只读；
+                        要改端口请到飞牛应用中心「设置 → 访问端口」，Docker 部署请重建容器时调整 -p 映射。
+                      </p>
+                    ) : (
+                      <p className="mt-1 text-xs text-slate-500">
+                        默认端口 {portInfo?.default_port ?? 8793}。修改后写入端口配置并重启容器，请用新地址访问。
+                      </p>
+                    )}
                   </div>
-                  <span className={`badge ${portInfo?.needs_restart
-                    ? 'bg-amber-50 text-amber-700' : 'bg-emerald-50 text-emerald-700'}`}>
-                    {portInfo?.needs_restart ? '待重启生效' : '运行中'}
+                  <span className={`badge ${portInfo?.managed
+                    ? 'bg-indigo-50 text-indigo-700'
+                    : portInfo?.needs_restart ? 'bg-amber-50 text-amber-700' : 'bg-emerald-50 text-emerald-700'}`}>
+                    {portInfo?.managed ? '由安装向导管理' : portInfo?.needs_restart ? '待重启生效' : '运行中'}
                   </span>
                 </div>
-                <div className="mt-4 flex gap-2">
-                  <input className="input py-1.5 text-xs" value={portDraft} inputMode="numeric"
-                    onChange={e => setPortDraft(e.target.value)} placeholder="8793" />
-                  <button className="btn btn-primary shrink-0 py-1.5 text-xs" disabled={busy || !portInfo}
-                    onClick={() => void savePort()}>保存并重启</button>
-                  <button className="btn shrink-0 py-1.5 text-xs" onClick={() => void loadPortInfo()}>
-                    <Icon name="refresh" className="h-3.5 w-3.5" />刷新
-                  </button>
-                </div>
-                <div className="mt-2 flex flex-wrap gap-2 text-[11px] text-slate-400">
-                  <span className="badge bg-slate-100 text-slate-600">当前运行 {portInfo?.running_port ?? '—'}</span>
-                  <span className="badge bg-slate-100 text-slate-600">已保存 {portInfo?.configured_port ?? '—'}</span>
-                  <span className="badge bg-slate-100 text-slate-600">默认 {portInfo?.default_port ?? 8793}</span>
-                </div>
-                <p className="mt-2 break-all font-mono text-[10px] text-slate-400">
-                  配置文件：{portInfo?.port_file || '—'} · 飞牛：{portInfo?.host_path || '—'}
-                </p>
-                {portInfo?.restarting && (
-                  <div className="mt-3 rounded-xl bg-indigo-50 px-3 py-2 text-[11px] leading-relaxed text-indigo-700">
-                    服务正在重启，后台新地址：<a className="underline" href={portInfo.restart_url}>{portInfo.restart_url}</a>
-                  </div>
-                )}
-                {portInfo && !portInfo.auto_restart && portInfo.needs_restart && (
-                  <div className="mt-3 rounded-xl bg-amber-50 px-3 py-2 text-[11px] leading-relaxed text-amber-700">
-                    当前部署未开启自动重启，请在飞牛 Docker 中重启 familyparcel-hub 容器后生效。
-                  </div>
-                )}
-                {!!portInfo?.reserved_ports.length && (
-                  <p className="mt-2 text-[10px] text-slate-400">保留端口：{portInfo.reserved_ports.join('、')}（采集器使用）</p>
+                {portInfo?.managed ? (
+                  <>
+                    <div className="mt-3 flex flex-wrap gap-2 text-[11px] text-slate-400">
+                      <span className="badge bg-indigo-50 text-indigo-700">
+                        外部访问 {portInfo.external_port ?? portInfo.access_port}
+                      </span>
+                      <span className="badge bg-slate-100 text-slate-600">容器内 {portInfo.running_port}</span>
+                    </div>
+                    <p className="mt-2 break-all font-mono text-[10px] text-slate-400">
+                      端口配置：{portInfo.port_file || '—'} · 飞牛路径：{portInfo.host_path || '—'}
+                    </p>
+                    <button className="btn mt-2 py-1.5 text-xs" onClick={() => void loadPortInfo()}>
+                      <Icon name="refresh" className="h-3.5 w-3.5" />刷新
+                    </button>
+                  </>
+                ) : (
+                  <>
+                    <div className="mt-4 flex gap-2">
+                      <input className="input py-1.5 text-xs" value={portDraft} inputMode="numeric"
+                        onChange={e => setPortDraft(e.target.value)} placeholder="8793" />
+                      <button className="btn btn-primary shrink-0 py-1.5 text-xs" disabled={busy || !portInfo}
+                        onClick={() => void savePort()}>保存并重启</button>
+                      <button className="btn shrink-0 py-1.5 text-xs" onClick={() => void loadPortInfo()}>
+                        <Icon name="refresh" className="h-3.5 w-3.5" />刷新
+                      </button>
+                    </div>
+                    <div className="mt-2 flex flex-wrap gap-2 text-[11px] text-slate-400">
+                      <span className="badge bg-slate-100 text-slate-600">当前运行 {portInfo?.running_port ?? '—'}</span>
+                      <span className="badge bg-slate-100 text-slate-600">已保存 {portInfo?.configured_port ?? '—'}</span>
+                      <span className="badge bg-slate-100 text-slate-600">默认 {portInfo?.default_port ?? 8793}</span>
+                    </div>
+                    <p className="mt-2 break-all font-mono text-[10px] text-slate-400">
+                      配置文件：{portInfo?.port_file || '—'} · 飞牛：{portInfo?.host_path || '—'}
+                    </p>
+                    {portInfo?.restarting && (
+                      <div className="mt-3 rounded-xl bg-indigo-50 px-3 py-2 text-[11px] leading-relaxed text-indigo-700">
+                        服务正在重启，后台新地址：<a className="underline" href={portInfo.restart_url}>{portInfo.restart_url}</a>
+                      </div>
+                    )}
+                    {portInfo && !portInfo.auto_restart && portInfo.needs_restart && (
+                      <div className="mt-3 rounded-xl bg-amber-50 px-3 py-2 text-[11px] leading-relaxed text-amber-700">
+                        当前部署未开启自动重启，请重启 FamilyParcel 服务后生效。
+                      </div>
+                    )}
+                    {!!portInfo?.reserved_ports.length && (
+                      <p className="mt-2 text-[10px] text-slate-400">保留端口：{portInfo.reserved_ports.join('、')}（采集器使用）</p>
+                    )}
+                  </>
                 )}
               </div>
               <div className="card p-5 lg:col-span-2">

@@ -1531,17 +1531,24 @@ def _port_info(request: Request, *, restarting: bool = False) -> dict:
     configured = server_port.read_configured()
     scheme = request.url.scheme
     host = request.url.hostname or "localhost"
+    managed = server_port.port_managed()
+    external = server_port.external_port()
+    # 托管部署的访问地址以宿主映射为准，避免后台显示 8793 而实际是 8794。
+    visible_port = external or request.url.port or running
     return {
         "default_port": server_port.DEFAULT_PORT,
         "running_port": running,
         "configured_port": configured,
         "needs_restart": running != configured,
         "auto_restart": server_port.auto_restart_enabled(),
+        "managed": managed,
+        "external_port": external,
+        "access_port": visible_port,
         "port_file": str(server_port.port_file()),
         "host_path": host_path_hint(server_port.port_file()),
         "reserved_ports": list(server_port.reserved_ports()),
-        "restart_url": f"{scheme}://{host}:{configured}/admin/",
-        "front_url": f"{scheme}://{host}:{configured}/",
+        "restart_url": f"{scheme}://{host}:{visible_port}/admin/",
+        "front_url": f"{scheme}://{host}:{visible_port}/",
         "restarting": restarting,
     }
 
@@ -1555,6 +1562,12 @@ def admin_server_port_info(request: Request):
 @app.post("/api/v1/admin/server/port")
 def admin_server_port_update(request: Request, body: dict = Body(default={})):
     require_admin(request)
+    if server_port.port_managed():
+        # 单镜像里 API 固定监听 8793；写 server.port 不会改变外部映射，
+        # 反而让进程空重启一次，所以直接拒绝并给出真正能改的地方。
+        return fail(400, "单镜像 / 飞牛安装下，外部访问端口由安装向导或 Docker -p 映射控制，"
+                         "容器内固定 8793。请在飞牛应用中心「设置 → 访问端口」修改，"
+                         "或重建容器时调整端口映射；此处不能改。")
     try:
         want = server_port.normalize(body.get("port"))
     except ValueError as exc:

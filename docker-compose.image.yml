@@ -4,7 +4,9 @@
 #   docker compose -f docker-compose.image.yml up -d
 #
 # 一个容器同时跑 API + 采集器，数据全部持久化到 ./data 目录。
-# 对外端口默认 8793，改端口只需修改下面的 "8793:8793" 左边那个数。
+# 对外端口默认 8793，改端口只需修改下面的 "8793:8793" 左边那个数；
+# 同时把 FP_EXTERNAL_PORT 改成同一个数，后台「服务端口」会显示一致的访问地址。
+# 容器内固定 8793，应用内不能再改端口（飞牛安装包由安装向导管理）。
 # 首次启动自动生成 token，无需手工配置。
 
 services:
@@ -18,3 +20,4 @@ services:
       - ./data:/app/data
     environment:
       - TZ=Asia/Shanghai
+      - FP_EXTERNAL_PORT=8793   # 与外部端口一致；飞牛安装包由向导自动注入

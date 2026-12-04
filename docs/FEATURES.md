@@ -1,6 +1,6 @@
 # Features (English)
 
-This page describes the full capabilities of FamilyParcel 4.7.2. Roles: **Admin** (global), **Leader** (per group), **Member** (personal).
+This page describes the full capabilities of FamilyParcel 4.7.3. Roles: **Admin** (global), **Leader** (per group), **Member** (personal).
 
 ## 1. Pickup board
 

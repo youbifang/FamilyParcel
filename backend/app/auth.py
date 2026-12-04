@@ -44,7 +44,7 @@ DEFAULT_SETTINGS = {
     "smtp_user": "",
     "smtp_pass": "",
     "smtp_from": "",
-    "avatar_dir": "avatars",  # 相对路径以 backend 目录为基准；也可填容器内绝对路径
+    "avatar_dir": "avatars",  # 相对路径以 backend 目录为基准；也可填容器内绝对路径或飞牛真实路径（自动映射）
     "server_port": "",        # 为空表示使用默认端口；实际端口以 data/server.port 为准
 }
 
@@ -64,8 +64,8 @@ AVATAR_COLORS = (
     "#f43f5e", "#ec4899", "#3b82f6", "#10b981", "#a855f7",
 )
 
-PERM_FIX = ("请在飞牛文件管理器中给该目录开启读写权限；"
-            "如果它在 docker-compose.yml 里以 :ro 挂载，需改成可写并重启 familyparcel-hub 容器。")
+PERM_FIX = ("请给数据目录开启读写权限：飞牛应用可在「应用设置」中重启应用，"
+            "Docker 部署请检查 :ro 挂载并重启对应的 FamilyParcel 容器。")
 
 # 容器内路径 → 飞牛宿主机路径，便于用户直接找到目录授权。
 PERM_HOST_MAP = (
@@ -80,12 +80,44 @@ PERM_HOST_MAP = (
 
 
 def host_path_hint(path: Path | str) -> str:
-    """把容器内路径翻译成飞牛上的实际路径，提示里直接可用。"""
+    """把容器内路径翻译成飞牛上的实际路径，提示里直接可用。
+
+    单镜像 / 飞牛安装包下，数据卷根由 FP_HOST_DATA_ROOT 提供（飞牛包传
+    TRIM_PKGVAR），dump/state/avatars/config.hub.json 都软链到卷内；不再写死
+    旧源码部署的 /vol1/1000/FamilyParcel，避免自检页给出错误路径。
+    """
     raw = str(path)
+    root = os.getenv("FP_HOST_DATA_ROOT", "").strip().rstrip("/")
+    if root:
+        if raw == "/app/config.hub.json":
+            return root + "/config.hub.json"
+        for container in ("/app/data", "/app/dump", "/app/state", "/app/avatars"):
+            if raw == container or raw.startswith(container + "/"):
+                return root + raw[len(container):]
+        return raw
     for container, host in PERM_HOST_MAP:
         if raw == container or raw.startswith(container + "/"):
             return host + raw[len(container):]
     return raw
+
+
+def container_path_from(raw: str) -> str:
+    """把后台填写的飞牛真实路径翻译成容器内挂载路径。
+
+    飞牛应用的数据卷是 ``/vol2/@appdata/familyparcel:/app/data``，用户看到的是
+    前者，而 API 进程只能访问后者。填真实绝对路径时自动做正向映射，避免头像
+    目录因为路径不存在而上传失败；普通 Docker 部署未设置 FP_HOST_DATA_ROOT
+    时，行为保持不变。
+    """
+    value = str(raw).strip()
+    root = os.getenv("FP_HOST_DATA_ROOT", "").strip().rstrip("/")
+    if not root or not value.startswith("/"):
+        return value
+    if value == root:
+        return "/app/data"
+    if value.startswith(root + "/"):
+        return "/app/data" + value[len(root):]
+    return value
 
 
 def permission_hint(path: Path | str, action: str = "写入") -> str:
@@ -295,7 +327,7 @@ class Auth:
 
     def _avatar_dir_from(self, raw: str | None = None) -> Path:
         value = (raw if raw is not None else self.get_setting("avatar_dir", "avatars")).strip()
-        path = Path(value or "avatars").expanduser()
+        path = Path(container_path_from(value) or "avatars").expanduser()
         if not path.is_absolute():
             path = Path(__file__).resolve().parent.parent / path
         return path

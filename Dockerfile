@@ -14,6 +14,8 @@
 FROM mcr.microsoft.com/playwright/python:v1.56.0-noble
 
 # 单镜像端口由 docker -p 映射控制，容器内固定 8793（采集器 8791 仅内部通信）
+# FP_PORT_MANAGED=1 让后台「服务端口」只读展示；FP_EXTERNAL_PORT 可选，由飞牛包
+# 或 -e 传入实际外部端口，后台据此显示与访问地址一致的端口，不再误导用户去改 8793。
 ENV TZ=Asia/Shanghai \
     PYTHONUNBUFFERED=1 \
     PYTHONDONTWRITEBYTECODE=1 \
@@ -28,7 +30,8 @@ ENV TZ=Asia/Shanghai \
     FP_PORT_FILE=/app/data/server.port \
     PYTHONPATH=/app/backend \
     FP_RUNNING_PORT=8793 \
-    HUB_PORT=8793
+    HUB_PORT=8793 \
+    FP_PORT_MANAGED=1
 
 WORKDIR /app
 

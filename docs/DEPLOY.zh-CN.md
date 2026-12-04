@@ -48,7 +48,7 @@ docker run -d --name familyparcel \
 ```bash
 docker ps --filter name=familyparcel
 docker logs -f familyparcel
-curl http://127.0.0.1:8793/health    # {"version":"4.7.2", ...}
+curl http://127.0.0.1:8793/health    # {"version":"4.7.3", ...}
 ```
 
 ### 2.2 Docker Compose 部署（推荐长期运行）
@@ -188,7 +188,7 @@ tail -f dump/run.log
 看到 `启动 run_scrapers` 且 `/health` 正常即就绪：
 
 ```bash
-curl http://127.0.0.1:8793/health    # {"version":"4.7.2", ...}
+curl http://127.0.0.1:8793/health    # {"version":"4.7.3", ...}
 curl http://127.0.0.1:8791/health    # {"ok": true}
 ```
 
@@ -213,11 +213,18 @@ compose 挂载了这些目录，确保运行 Docker 的用户对它们有读写�
 | `frontend/dist/` | 前台静态资源（只读挂载） |
 | `admin-frontend/dist/` | 后台静态资源（只读挂载） |
 
-在飞牛 NAS 上，若日志出现 `[permission] ... 不可写`，用文件管理器给对应目录开读写权限后重启 `familyparcel-hub` 容器。后台「权限自检」页可直接定位问题。
+在飞牛 NAS 上，若日志出现 `[permission] ... 不可写`，给对应目录开读写权限后重启 FamilyParcel 服务。后台「权限自检」页可直接定位问题；飞牛安装包下显示的宿主路径是真实数据卷（如 `/vol2/@appdata/familyparcel`），不再是旧源码部署路径。
+
+后台「设置 → 头像存储」在飞牛安装包下可直接填写 NAS 上的真实路径，例如 `/vol2/@appdata/familyparcel/avatars`，系统会自动映射到容器内的 `/app/data/avatars`；填写 `avatars` 则使用默认目录。旧源码部署留下的路径（如 `/vol1/1000/FamilyParcel/data/avatars`）在容器里不存在，会导致头像上传失败，请改成上述两种写法之一。
 
 ## 7. 修改服务端口
 
-后台「概览 → 服务端口」可改绑定端口。系统校验范围与占用后写入 `data/server.port`，并让容器按新端口重启。改完用新端口访问即可。
+**单镜像 / 飞牛安装包（推荐）**：容器内 API 固定监听 8793，外部访问端口由宿主映射决定。后台「概览 → 服务端口」是只读的，展示真实的外部访问端口与容器内 8793，在此修改不会生效：
+
+- Docker：`docker run -p <外部端口>:8793 ...`，或改 compose 里 `"外部端口:8793"` 的左侧；建议同时设 `FP_EXTERNAL_PORT=<外部端口>`，后台显示才会与访问地址一致；
+- 飞牛安装包：应用中心 → 该应用「设置 → 访问端口」。安装或改配置时飞牛会自动检查端口占用，被占用会阻止启动并提示换端口；默认外部端口 8794（8793 留给容器内服务）。
+
+**源码部署（host 网络）**：后台「概览 → 服务端口」可改绑定端口。系统校验范围与占用后写入 `data/server.port`，并让服务按新端口重启。改完用新端口访问即可。
 
 ## 8. 切换数据库（可选）
 

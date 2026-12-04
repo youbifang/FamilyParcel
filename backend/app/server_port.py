@@ -25,6 +25,26 @@ MAX_PORT = 65535
 BUILTIN_RESERVED = (8791,)
 
 
+def port_managed() -> bool:
+    """单镜像 / 飞牛部署：对外端口由宿主映射（docker -p / 向导）决定。
+
+    这种部署下容器内 API 固定监听 8793，应用内再写 server.port 不会改变
+    外部访问端口，还会触发无意义的重启。由镜像显式设置 FP_PORT_MANAGED=1。
+    """
+    raw = os.getenv("FP_PORT_MANAGED", "").strip().lower()
+    return raw in ("1", "true", "yes", "on")
+
+
+def external_port() -> int | None:
+    """宿主映射的对外端口（飞牛向导填的值 / docker -p 左侧），未配置返回 None。"""
+    raw = os.getenv("FP_EXTERNAL_PORT", "").strip()
+    if raw.isdigit():
+        value = int(raw)
+        if MIN_PORT <= value <= MAX_PORT:
+            return value
+    return None
+
+
 def backend_root() -> Path:
     return Path(__file__).resolve().parent.parent
 

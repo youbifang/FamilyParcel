@@ -222,6 +222,39 @@ class SQLiteEndToEndTests(unittest.TestCase):
         self.assertIn("飞牛对应路径", err)
         self.assertEqual(self.hub.auth.get_setting("avatar_dir"), "avatars")
 
+    def test_host_path_hint_uses_fnos_data_root(self):
+        """飞牛安装包的数据卷不是旧源码部署路径，自检页必须显示真实路径。"""
+        with patch.dict(os.environ, {"FP_HOST_DATA_ROOT": "/vol2/@appdata/familyparcel"}):
+            self.assertEqual(auth_mod.host_path_hint("/app/data/hub.sqlite"),
+                             "/vol2/@appdata/familyparcel/hub.sqlite")
+            self.assertEqual(auth_mod.host_path_hint("/app/data/dump/run.log"),
+                             "/vol2/@appdata/familyparcel/dump/run.log")
+            self.assertEqual(auth_mod.host_path_hint("/app/config.hub.json"),
+                             "/vol2/@appdata/familyparcel/config.hub.json")
+
+    def test_avatar_dir_accepts_fnos_real_path(self):
+        """飞牛真实路径可直接填进头像存储，后台自动映射到容器内数据卷。"""
+        root = "/vol2/@appdata/familyparcel"
+        with patch.dict(os.environ, {"FP_HOST_DATA_ROOT": root}):
+            self.assertEqual(auth_mod.container_path_from(root + "/avatars"),
+                             "/app/data/avatars")
+            self.assertEqual(auth_mod.container_path_from(root), "/app/data")
+            self.assertEqual(str(self.hub.auth._avatar_dir_from(root + "/avatars")),
+                             "/app/data/avatars")
+            self.assertEqual(auth_mod.container_path_from("/other/path"), "/other/path")
+        with patch.dict(os.environ, {"FP_HOST_DATA_ROOT": ""}):
+            self.assertEqual(auth_mod.container_path_from(root + "/avatars"),
+                             root + "/avatars")
+
+    def test_managed_port_env(self):
+        """单镜像下端口由宿主映射控制，应用内不可改。"""
+        with patch.dict(os.environ, {"FP_PORT_MANAGED": "1", "FP_EXTERNAL_PORT": "8794"}):
+            self.assertTrue(port_mod.port_managed())
+            self.assertEqual(port_mod.external_port(), 8794)
+        with patch.dict(os.environ, {"FP_PORT_MANAGED": "", "FP_EXTERNAL_PORT": "bad"}):
+            self.assertFalse(port_mod.port_managed())
+            self.assertIsNone(port_mod.external_port())
+
     def test_config_write_error_is_explicit(self):
         blocker = os.path.join(self.tmp.name, "not-a-dir")
         with open(blocker, "wb") as fh:

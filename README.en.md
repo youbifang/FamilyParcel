@@ -17,7 +17,7 @@ In many households, pickup codes are scattered across everyone's phones — one 
 - **Proactive notifications**: new arrivals, long-pending pickups and family notes pushed through each person's own configured channels;
 - **QR + assisted verification**: when a slider / SMS / voice challenge appears, watch the collector's browser live in the frontend and complete it yourself.
 
-Current version: **4.7.2**. Designed for a home NAS, soft router, or any always-on Linux host.
+Current version: **4.7.3**. Designed for a home NAS, soft router, or any always-on Linux host.
 
 ---
 
@@ -30,7 +30,7 @@ Current version: **4.7.2**. Designed for a home NAS, soft router, or any always-
 | Access control | Admin / Leader / Member roles; controlled registration, invite codes, login throttling, CAPTCHA and optional slider |
 | Groups & privacy | Multiple groups per user; group & personal invites; private pickup codes; keep data on leaving, full account deletion |
 | Notes & notify | Group notes with per-user read state, search and bulk hide; six channels (Bark / Email / Telegram / WeCom / DingTalk / Webhook) with per-channel tests |
-| Personalization | Avatars (configurable storage path), personal settings, notification preferences, server port editable in admin |
+| Personalization | Avatars (configurable storage path; fnOS accepts the real NAS path), personal settings, notification preferences; source installs can change the port in admin, single-image / fnOS installs use the host mapping |
 | Operations | SQLAlchemy multi-DB (SQLite / PostgreSQL / MySQL / MariaDB / SQL Server / Oracle), health checks, permission self-check, DB migration tool |
 
 See the [Features guide](docs/FEATURES.md) for the full list.
@@ -59,7 +59,7 @@ docker run -d --name familyparcel \
   ghcr.io/727944507/familyparcel:latest
 ```
 
-- `-p 8793:8793`: host port : container port (container always uses 8793). Change the left side, e.g. `-p 8888:8793`;
+- `-p 8793:8793`: host port : container port (container always uses 8793). Change the left side, e.g. `-p 8888:8793`; add `-e FP_EXTERNAL_PORT=8888` so the admin panel shows the same access port (the fnOS package injects it automatically);
 - `-v familyparcel-data:/app/data`: named volume for the database, config, login states, QR codes, logs and avatars — data survives container removal;
 - `--restart unless-stopped`: start on boot and restart on failure; `TZ` affects the collection schedule and log timestamps.
 
@@ -79,6 +79,7 @@ services:
       - ./data:/app/data     # all persistent data
     environment:
       - TZ=Asia/Shanghai
+      - FP_EXTERNAL_PORT=8793   # match the host port; shown in the admin panel
 ```
 
 Or download the matching file from the repo:
@@ -97,10 +98,11 @@ docker compose down                          # stop/remove container, keep ./dat
 
 **First access and default login**
 
-- Frontend `http://<YOUR_IP>:8793/`, admin panel `http://<YOUR_IP>:8793/admin/`;
+- Frontend `http://<YOUR_IP>:8793/`, admin panel `http://<YOUR_IP>:8793/admin/`; use the new host port if you changed `-p`;
+- In single-image / fnOS installs the admin "Server Port" card is read-only: it shows the external access port and the fixed internal port 8793. Change the host port via `-p`, or in fnOS via "Settings → Access Port" (the system checks port availability);
 - Default user `admin`, default password `admin`. **The first frontend login forces a password change (at least 6 characters); use the new password for the admin panel**;
 - Add family members in the admin panel with roles (Admin / Leader / Member). Each member binds Taobao / Pinduoduo / JD under frontend "Platform Accounts" — QR login, cookie import or assisted verification; configure and test notification channels under "Personal Settings → Notifications";
-- Health check: `curl http://<YOUR_IP>:8793/health` should return `{"version":"4.7.2", ...}`. Binding triggers an immediate scrape, then collection runs every 15 minutes.
+- Health check: `curl http://<YOUR_IP>:8793/health` should return `{"version":"4.7.3", ...}`. Binding triggers an immediate scrape, then collection runs every 15 minutes.
 
 > Bridge networking is enough for the single image; collector port 8791 is internal-only — never expose it publicly. For backup, upgrade/rollback and FAQ see the [Deployment Guide](docs/DEPLOY.md).
 
