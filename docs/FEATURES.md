@@ -1,6 +1,6 @@
 # Features (English)
 
-This page describes the full capabilities of FamilyParcel 4.7.7. Roles: **Admin** (global), **Leader** (per group), **Member** (personal).
+This page describes the full capabilities of FamilyParcel 4.7.8. Roles: **Admin** (global), **Leader** (per group), **Member** (personal).
 
 ## 1. Pickup board
 
@@ -36,6 +36,7 @@ This page describes the full capabilities of FamilyParcel 4.7.7. Roles: **Admin*
   - Personal invites: anyone can generate one without belonging to a group, under "Profile → Personal Settings"; give it to a group admin, who chooses which group to add you to, then you must approve it yourself in "Pending confirmations";
   - Both directions can be approved or rejected in "Pending confirmations"; both refresh roughly every 15 minutes and regenerating invalidates the old code.
 - **Self-service group creation**: any member can create a group and automatically becomes its leader.
+- **Member list & removal**: every group card has a "View members" entry; regular members are read-only. Leaders/admins can remove a member after a second confirmation. The removed member's parcels move back to their private space and disappear from the group board but are never deleted; the removed person is notified through their configured channels.
 - **Login protection**: image CAPTCHA, optional slider, login-failure throttling; session in HttpOnly cookie `fp_sid`.
 - **Permission errors**: 401/403 return actionable hints shown in both UIs; avatar upload and directory migration failures include the NAS path and fix steps.
 - **QR safety**: tokenized links, path-traversal protection; the assisted view only shows your own account's browser.

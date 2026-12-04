@@ -1125,6 +1125,26 @@ def group_members(request: Request, group_id: str = ""):
     return ok({"members": HUB.auth.group_members(group_id)})
 
 
+@app.post("/api/v1/groups/member/remove")
+def group_member_remove(request: Request, body: dict = Body(default={})):
+    """组长/管理员剔除组员：成员关系解除，数据保留但移回个人空间。"""
+    u = require_user(request)
+    gid = (body.get("group_id") or "").strip()
+    uid = (body.get("id") or "").strip().lower()
+    success, msg = HUB.auth.kick_member(u["id"], uid, gid)
+    if success:
+        group = HUB.auth.db.execute("SELECT name FROM groups WHERE id=?", (gid,)).fetchone()
+        target = HUB.auth.user(uid)
+        group_name = group["name"] if group else gid
+        target_name = target["username"] if target else uid
+        notify_event(f"groupkick:{gid}:{uid}:{core.now_iso()}", uid,
+                     f"你已被「{group_name}」的组长移出该群。你的取件记录没有被删除，"
+                     "已转回你的个人空间，仍可查看。",
+                     "群成员剔除")
+        core.log(f"[group] {u['id']} 将 {uid} 移出 {gid}")
+    return ok({"message": msg}) if success else fail(400, msg)
+
+
 @app.post("/api/v1/invite/create")
 def invite_create(request: Request, body: dict = Body(default={})):
     u = require_user(request)

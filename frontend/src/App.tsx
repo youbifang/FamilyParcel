@@ -12,7 +12,7 @@ type Tab = 'pending' | 'picked' | 'groups' | 'notes' | 'accounts' | 'me'
 type SeenKey = 'pending' | 'picked' | 'groups'
 type SeenMarks = Partial<Record<SeenKey, number>>
 type QrState = { account: string; platform: string; state: string; message: string; url: string; secure: boolean; ts: number; assist?: boolean }
-type FormKind = 'cookie' | 'join' | 'invite' | 'personal-invite' | 'requests' | 'create-group' | 'message' | 'settings' | 'notify' | 'profile' | 'member' | 'transfer' | 'leave' | 'delete' | 'unbind' | 'manual' | 'location'
+type FormKind = 'cookie' | 'join' | 'invite' | 'personal-invite' | 'requests' | 'create-group' | 'members' | 'message' | 'settings' | 'notify' | 'profile' | 'member' | 'transfer' | 'leave' | 'delete' | 'unbind' | 'manual' | 'location'
 type NotifyChannel = 'bark' | 'email' | 'telegram' | 'wecom' | 'dingtalk' | 'webhook'
 
 const PAGE_SIZE = 8
@@ -496,6 +496,7 @@ export default function App() {
   const [noteSelected, setNoteSelected] = useState<number[]>([])
   const [groupMembers, setGroupMembers] = useState<GroupMember[]>([])
   const [groupMembersFor, setGroupMembersFor] = useState('')
+  const [membersGroup, setMembersGroup] = useState('')
   const [notifyPrefs, setNotifyPrefs] = useState<NotifyPrefs>(emptyPrefs)
   const [notifyTesting, setNotifyTesting] = useState('')
   const [notifyPickerOpen, setNotifyPickerOpen] = useState(false)
@@ -840,6 +841,11 @@ export default function App() {
     if (kind === 'invite' && params?.group) setInviteGroup(params.group)
     if (kind === 'requests') { void loadJoinRequests(); markSeen('groups') }
     if (kind === 'create-group') { setNewGroupId(''); setNewGroupName('') }
+    if (kind === 'members') {
+      const gid = params?.group || ''
+      setMembersGroup(gid)
+      if (gid) void loadGroupMembers(gid)
+    }
     if (kind === 'join' && userGroups.length === 1) setPullGroup(userGroups[0].id)
     if (kind === 'message') {
       const groups = isAdmin ? (me?.groups || []) : userGroups
@@ -886,6 +892,15 @@ export default function App() {
     if (wanted !== msgGroup) { setMsgGroup(wanted); return }
     if (wanted !== groupMembersFor) void loadGroupMembers(wanted)
   }, [formKind, formHash, userGroups, me?.groups, me?.user?.role, msgGroup, groupMembersFor, loadGroupMembers])
+
+  // 直接带 #/form/members?group=... 打开时也能加载名单。
+  useEffect(() => {
+    if (formKind !== 'members') return
+    const gid = formParams.get('group') || ''
+    if (!gid) return
+    setMembersGroup(gid)
+    if (gid !== groupMembersFor) void loadGroupMembers(gid)
+  }, [formKind, formHash, groupMembersFor, loadGroupMembers])
 
   useEffect(() => { setPendingPage(1); setPickedPage(1) }, [packageSearch])
 
@@ -1209,6 +1224,20 @@ export default function App() {
       const j: any = await post('/api/v1/groups/leave', { group_id: gid })
       notify(j.message || '已退出'); closeForm(); await load()
     } catch (e: any) { notify(`失败：${e.message}`) }
+  }
+
+  async function removeGroupMember(gid: string, uid: string, name: string) {
+    const groupName = userGroups.find(g => g.id === gid)?.name || gid
+    const hint = `确认将「${name}（${uid}）」从「${groupName}」剔除？\n\n`
+      + '剔除后该成员不再看到本组取件码，其取件记录会从本组看板移出，但不会被删除，仍保留在对方个人空间；'
+      + '系统会通过对方已配置的通知渠道告知。此操作需要再次确认。'
+    if (!window.confirm(hint)) return
+    try {
+      const j: any = await post('/api/v1/groups/member/remove', { group_id: gid, id: uid })
+      notify(j.message || '已剔除该成员')
+      await loadGroupMembers(gid)
+      await load()
+    } catch (e: any) { notify(`剔除失败：${e.message}`, 'error') }
   }
 
   async function transferGroup(gid: string) {
@@ -1745,6 +1774,9 @@ export default function App() {
                         )}
                         <button className="btn py-1.5 text-xs" onClick={() => openForm('message', { group: g.id })}>
                           <Icon name="message" className="h-3.5 w-3.5" />留言
+                        </button>
+                        <button className="btn py-1.5 text-xs" onClick={() => openForm('members', { group: g.id })}>
+                          <Icon name="users" className="h-3.5 w-3.5" />查看成员
                         </button>
                         {g.leader_id === user?.id && (
                           <button className="btn py-1.5 text-xs" onClick={() => { setTransferTo(''); openForm('transfer', { group: g.id }) }}>
@@ -2349,7 +2381,7 @@ export default function App() {
       {formKind && (
         <FormPage onClose={closeForm}
           title={({ cookie: 'Cookie 导入', join: '凭邀请码入组', invite: '生成群邀请码', 'personal-invite': '生成个人邀请码', requests: '入群申请确认', 'create-group': '创建群组', message: '写留言',
-            settings: '个人设置', notify: '提醒设置', profile: '资料与密码', member: '添加组员', transfer: '转让组长',
+            settings: '个人设置', notify: '提醒设置', profile: '资料与密码', member: '添加组员', members: '群组成员', transfer: '转让组长',
             leave: '退出群组', delete: '申请销户', unbind: '解除平台绑定', manual: '录入取件码',
             location: '修改存放点' } as Record<string, string>)[formKind] || '表单'}
           subtitle={formKind === 'settings'
@@ -2755,6 +2787,42 @@ export default function App() {
                 </section>
               </div>
             )}
+
+            {formKind === 'members' && (() => {
+              const gid = formParams.get('group') || membersGroup
+              const group = userGroups.find(g => g.id === gid)
+              const canRemove = isAdmin || group?.leader_id === user?.id
+              const shown = groupMembersFor === gid ? groupMembers : []
+              return (
+                <>
+                  <p className="rounded-xl bg-indigo-50 px-3 py-2.5 text-xs leading-relaxed text-indigo-800">
+                    「{group?.name || gid}」当前共有 {shown.length} 位成员。普通成员只能查看；组长可剔除组员，剔除后对方数据不再在本组显示，但取件记录不会被删除，仍保留在对方个人空间。
+                  </p>
+                  <div className="space-y-2">
+                    {shown.map(m => (
+                      <div key={m.id} className="surface flex flex-wrap items-center gap-2 p-3 text-xs text-slate-600">
+                        <span className="font-medium text-slate-800">{m.username || m.id}</span>
+                        <span className="badge bg-slate-100 text-slate-600">{m.id}</span>
+                        <span className="badge bg-indigo-50 text-indigo-700">{roleLabel[m.role] || m.role}</span>
+                        {m.id === user?.id && <span className="badge bg-emerald-50 text-emerald-700">我</span>}
+                        <span className="text-slate-400">{m.share_enabled ? '共享取件码' : '已关闭共享'}</span>
+                        {canRemove && m.id !== user?.id && m.role !== 'leader' && m.role !== 'admin' && (
+                          <button className="btn btn-danger ml-auto py-1 text-[11px]"
+                            onClick={() => void removeGroupMember(gid, m.id, m.username || m.id)}>
+                            剔除
+                          </button>
+                        )}
+                      </div>
+                    ))}
+                    {shown.length === 0 && (
+                      <p className="rounded-xl border border-dashed border-slate-300 bg-slate-50/60 px-4 py-6 text-center text-xs text-slate-500">
+                        暂无成员数据，请稍后重试。
+                      </p>
+                    )}
+                  </div>
+                </>
+              )
+            })()}
 
             {formKind === 'member' && (
               <form className="space-y-4" onSubmit={e => e.preventDefault()}>

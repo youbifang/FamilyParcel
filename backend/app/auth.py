@@ -600,6 +600,30 @@ class Auth:
         self.db.commit()
         return True, "已退出该组，取件记录已保留"
 
+    def kick_member(self, actor_id: str, uid: str, gid: str) -> tuple[bool, str]:
+        """组长/管理员剔除组员：解除成员关系，取件记录移回个人空间（不删除）。"""
+        if not self.can_manage_group(actor_id, gid):
+            return False, "只有组长或管理员能剔除组员"
+        if uid == actor_id:
+            return False, "不能剔除自己"
+        target = self.user(uid)
+        if not target:
+            return False, "账号不存在"
+        if target["role"] in ("admin", "leader"):
+            return False, "不能剔除管理员或组长"
+        if not self.is_member(uid, gid):
+            return False, "对方不在这个组里"
+        ok, msg = self.remove_membership(uid, gid)
+        if not ok:
+            return False, msg
+        # 数据保留：原本属于本组的取件记录转回被剔除者的个人空间，
+        # 组内看板不再显示；本人仍可在自己的个人空间看到历史记录。
+        own = self_gid(uid)
+        self.db.execute("UPDATE packages SET group_id=? WHERE group_id=? AND owner_id=?",
+                        (own, gid, uid))
+        self.db.commit()
+        return True, f"已将 {target['username'] or uid} 移出本组，取件记录已保留在个人空间"
+
     def set_share(self, uid: str, gid: str, enabled: bool) -> tuple[bool, str]:
         if not self.is_member(uid, gid):
             return False, "你不在这个组里"
