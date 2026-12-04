@@ -134,7 +134,7 @@ _LOGIN_TASKS: dict[str, dict] = {}
 # 用来过京东 aq.jd.com/certified 语音验证、滑块、短信码这类机器过不去的关。
 # 会话随登录任务创建，任务结束即失效；操作只作用于当前任务的 page。
 _ASSIST_SESSIONS: dict[str, dict] = {}
-_ASSIST_KINDS = ("click", "drag", "type", "press", "scroll", "wait")
+_ASSIST_KINDS = ("click", "drag", "type", "press", "scroll", "wait", "navigate")
 
 
 def _assist_session(key: str, **kw) -> dict:
@@ -277,6 +277,9 @@ def _assist_act(key: str, action: dict) -> dict:
         act = dict(action)
         if kind == "type":
             act["text"] = str(act.get("text") or "")[:200]
+        if kind == "navigate":
+            # 目标必须是白名单键名（如 jd-h5），不是 URL —— 防 SSRF。
+            act["target"] = str(act.get("target") or "")[:40]
         for field in ("x", "y", "x2", "y2", "dy", "ms"):
             if field in act:
                 try:
@@ -430,6 +433,11 @@ def _login_worker(cfg: dict, account: str, platform: str, gen: str = "",
                                 p.keyboard.press(str(act.get("key") or "Enter"))
                             elif kind == "scroll":
                                 p.mouse.wheel(0, float(act.get("dy") or 0))
+                            elif kind == "navigate":
+                                # 一键切手机 H5 登录页：CDP 覆盖 UA/视口 + goto。
+                                _nav_to = s.switch_mobile_login(p, str(act.get("target") or ""))
+                                log(f"{key} 协助切到手机登录页 → {str(_nav_to)[:100]}")
+                                _assist_session(key, message="已切到手机验证码登录页，请输手机号获取验证码")
                             elif kind == "wait":
                                 p.wait_for_timeout(int(act.get("ms") or 500))
                         except Exception as exc:

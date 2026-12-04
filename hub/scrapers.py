@@ -30,6 +30,20 @@ UA_DESKTOP = (
     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
     "(KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
 )
+# 手机 H5 UA：协助画面「切手机验证码登录」时用 CDP 临时覆盖当前页 UA，
+# 让京东渲染成手机版（手机号 + 短信验证码），而不是电脑版扫码页。
+UA_MOBILE = (
+    "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) "
+    "AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1"
+)
+
+# 协助画面「切手机验证码登录」的目标页（只允许这些固定目标，防 SSRF）。
+MOBILE_LOGIN_TARGETS = {
+    "jd-h5": {
+        "url": "https://passport.jd.com/uc/login",
+        "mobile": True,
+    },
+}
 
 # Playwright 自带浏览器的可能位置（挂载卷优先，其次默认缓存目录）
 _PW_BROWSER_GLOBS = (
@@ -115,7 +129,11 @@ LOGIN_COOKIES = {
 # 用于扫码等待里的兜底判定：只要浏览器已离开登录页、到达这些业务页，就算登录成功。
 # 注意：登录页本身（passport/login.html/certified）绝不能列入，否则会误判。
 LOGGED_IN_URL_PARTS = {
-    "jd": ["home.jd.com", "order.jd.com", "trade.m.jd.com"],
+    # 手机验证码登录后落地页：m.jd.com/mycenter（我的京东）、home.m.jd.com，
+    # 以及原有 PC 扫码落地页。注意 login_redirect_ok 会排除 path/netloc 含
+    # login/passport 的 URL，所以这些落地页不会被误判成「还在登录页」。
+    "jd": ["home.jd.com", "order.jd.com", "trade.m.jd.com",
+           "m.jd.com/mycenter", "home.m.jd.com"],
     "pdd": ["mobile.pinduoduo.com/index.html", "mobile.pinduoduo.com/personal.html",
             "mobile.pinduoduo.com/orders.html"],
     "taobao": ["i.taobao.com/my_itaobao", "buyertrade.taobao.com"],
@@ -217,6 +235,37 @@ class Scraper:
             if bad in parts.path.lower() or bad in parts.netloc.lower():
                 return False
         return any(part in base for part in LOGGED_IN_URL_PARTS.get(self.platform, []))
+
+    @staticmethod
+    def switch_mobile_login(page: Page, target: str) -> str:
+        """协助画面里把当前页切到手机 H5 登录页（手机号 + 短信验证码）。
+
+        采集器 context 是桌面 UA + 1440 宽视口，直接 goto 手机站会被识别成
+        PC 访问、跳回电脑版扫码页。这里用 CDP 临时覆盖当前页 UA 与视口，
+        只影响这个登录页，不改动 context 本身（抓取订单仍用桌面 UA）。
+        返回实际打开的 URL，便于前端提示与日志核对。
+        """
+        cfg = MOBILE_LOGIN_TARGETS.get(target) or {}
+        url = cfg.get("url") or ""
+        if not url:
+            raise ValueError(f"不支持的手机登录目标：{target}")
+        cdp = None
+        try:
+            cdp = page.context.new_cdp_session(page)
+            if cfg.get("mobile"):
+                cdp.send("Network.setUserAgentOverride", {"userAgent": UA_MOBILE})
+                cdp.send("Emulation.setDeviceMetricsOverride", {
+                    "width": 390, "height": 844, "deviceScaleFactor": 2, "mobile": True,
+                })
+        finally:
+            if cdp:
+                try:
+                    cdp.detach()
+                except Exception:
+                    pass
+        page.goto(url, wait_until="domcontentloaded", timeout=120_000)
+        page.wait_for_timeout(2500)
+        return page.url or url
 
     def open_context(self, pw, headless: bool = True,
                      fresh: bool = False) -> BrowserContext:

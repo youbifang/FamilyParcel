@@ -73,6 +73,18 @@ class LoginDetectionTest(unittest.TestCase):
         self.assertFalse(s.login_redirect_ok(
             _FakePage("https://aq.jd.com/certified/index?o=LOGIN")))
 
+    def test_jd_mobile_login_landing_detected(self):
+        """手机验证码登录成功后的落地页也要判成功。"""
+        from scrapers import JdScraper
+        s = JdScraper("tester", Path("/tmp"), Path("/tmp"))
+        self.assertTrue(s.login_redirect_ok(
+            _FakePage("https://m.jd.com/mycenter/index.html")))
+        self.assertTrue(s.login_redirect_ok(
+            _FakePage("https://home.m.jd.com/index.html")))
+        # 手机登录页本身（含 login/passport）仍不能算成功。
+        self.assertFalse(s.login_redirect_ok(
+            _FakePage("https://passport.jd.com/uc/login")))
+
     def test_pdd_redirect_url_detected(self):
         from scrapers import PddScraper
         s = PddScraper("tester", Path("/tmp"), Path("/tmp"))
@@ -236,6 +248,59 @@ class JdRealLoginTest(unittest.TestCase):
                               timeout=40, interval=15)
         self.assertTrue(ok)
         self.assertEqual(s.confirm_calls, 1)
+
+
+class MobileLoginSwitchTest(unittest.TestCase):
+    def test_switch_mobile_login_overrides_ua_and_navigates(self):
+        """切手机登录：必须用 CDP 覆盖 UA/视口再跳转，且目标来自白名单。"""
+        from scrapers import JdScraper, MOBILE_LOGIN_TARGETS, UA_MOBILE
+
+        sent = []
+
+        class _Cdp:
+            def send(self, method, params):
+                sent.append((method, params))
+
+            def detach(self):
+                sent.append(("detach", {}))
+
+        class _Ctx:
+            def new_cdp_session(self, page):
+                return _Cdp()
+
+        class _Page:
+            url = ""
+
+            def __init__(self):
+                self.context = _Ctx()
+                self.goto_url = ""
+
+            def goto(self, url, **kw):
+                self.goto_url = url
+                self.url = url
+
+            def wait_for_timeout(self, ms):
+                pass
+
+        page = _Page()
+        s = JdScraper("tester", Path("/tmp"), Path("/tmp"))
+        out = s.switch_mobile_login(page, "jd-h5")
+
+        self.assertEqual(out, MOBILE_LOGIN_TARGETS["jd-h5"]["url"])
+        self.assertEqual(page.goto_url, "https://passport.jd.com/uc/login")
+        methods = [m for m, _ in sent]
+        self.assertIn("Network.setUserAgentOverride", methods)
+        self.assertIn("Emulation.setDeviceMetricsOverride", methods)
+        ua_call = [p for m, p in sent if m == "Network.setUserAgentOverride"][0]
+        self.assertEqual(ua_call["userAgent"], UA_MOBILE)
+        metric = [p for m, p in sent if m == "Emulation.setDeviceMetricsOverride"][0]
+        self.assertTrue(metric["mobile"])
+
+    def test_switch_mobile_login_rejects_unknown_target(self):
+        from scrapers import JdScraper
+        s = JdScraper("tester", Path("/tmp"), Path("/tmp"))
+        with self.assertRaises(ValueError):
+            s.switch_mobile_login(object(), "https://evil.com")
 
 
 if __name__ == "__main__":

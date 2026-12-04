@@ -2293,6 +2293,11 @@ export default function App() {
             遇到滑块，按住滑块拖到缺口即可；语音/短信验证码、安全认证，直接在这个画面里点选和输入。
             完成后登录会自动继续。画面每 1.2 秒刷新；你看到的就是平台实际收到的操作。
           </p>
+          {qr.platform === 'jd' && (
+            <p className="mt-2 rounded-xl bg-amber-50 px-3 py-2 text-[11px] leading-relaxed text-amber-800">
+              京东滑块太烦？可点下方「手机验证码登录」切到手机版，输入手机号收短信验证码登录，通常更省事。
+            </p>
+          )}
           <div className="mt-3 overflow-hidden rounded-xl border border-slate-200 bg-slate-100">
             {assistShot ? (
               <div className="relative">
@@ -2348,6 +2353,16 @@ export default function App() {
             <button className="btn py-1 text-xs" onClick={() => void assistAction('scroll', { dy: -400 })}>向上滚动</button>
             <button className="btn py-1 text-xs" onClick={() => void assistAction('press', { key: 'F5' })}>刷新页面</button>
           </div>
+          {qr.platform === 'jd' && (
+            <div className="mt-2 border-t border-slate-100 pt-2">
+              <button className="btn btn-primary w-full py-2 text-xs"
+                onClick={() => {
+                  setAssistError(''); assistTsRef.current = 0
+                  void assistAction('navigate', { target: 'jd-h5' })
+                  setAssistRefresh(n => n + 1)
+                }}>手机验证码登录（切到京东手机版）</button>
+            </div>
+          )}
         </Modal>
       )}
 

@@ -131,6 +131,33 @@ class AssistApiTests(unittest.TestCase):
             "kind": "drag", "x": 100, "y": 300, "x2": 260, "y2": 301, "ms": 850,
         })
 
+    def test_action_navigate_only_allows_whitelisted_target(self):
+        """切手机登录页：只允许白名单键名，禁止任意 URL（防 SSRF）。"""
+        main.HUB.auth.create_group("home", "我的家")
+        main.HUB.auth.create_user("me", "我", "StrongPass1!", "admin", "home")
+        self.client.post("/api/v1/admin/login", json={"id": "me", "password": "StrongPass1!"})
+        seen = {}
+
+        def fake(path, method="GET", payload=None, timeout=20):
+            seen.update(payload or {})
+            return 200, {"ok": True}
+
+        with patch.object(main, "scrapers_json", side_effect=fake):
+            r = self.client.post("/api/v1/scan/assist/action", json={
+                "account": "me", "platform": "jd",
+                "action": {"kind": "navigate", "target": "jd-h5"},
+            })
+            self.assertEqual(r.status_code, 200)
+            self.assertEqual(seen["action"], {"kind": "navigate", "target": "jd-h5"})
+
+            # 直接塞 URL 或未知目标一律拒绝。
+            for bad in ("https://evil.com", "evil-h5", ""):
+                r = self.client.post("/api/v1/scan/assist/action", json={
+                    "account": "me", "platform": "jd",
+                    "action": {"kind": "navigate", "target": bad},
+                })
+                self.assertEqual(r.status_code, 400, bad)
+
     def test_action_rejects_unknown_kind(self):
         main.HUB.auth.create_group("home", "我的家")
         main.HUB.auth.create_user("me", "我", "StrongPass1!", "admin", "home")
