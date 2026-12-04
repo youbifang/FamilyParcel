@@ -654,10 +654,9 @@ class Auth:
             if u["role"] != "admin" and not self.is_member(creator, gid):
                 return None, "你不在这个组里"
             g = self.db.execute(
-                "SELECT leader_id,leader_can_invite FROM groups WHERE id=?", (gid,)).fetchone()
-            if not (u["role"] == "admin" or
-                    (g and g["leader_id"] == creator and g["leader_can_invite"])):
-                return None, "只有已获管理员授权的组长或管理员能生成群邀请码"
+                "SELECT leader_id FROM groups WHERE id=?", (gid,)).fetchone()
+            if not (u["role"] == "admin" or (g and g["leader_id"] == creator)):
+                return None, "只有组长或管理员能生成群邀请码"
         else:
             # 个人邀请码：任何人（哪怕没入组）都能生成，代表「别人凭此码可拉我入群」。
             # 目标群由拉人的群方在发起时选择，最终还需要本人确认。
@@ -902,11 +901,15 @@ class Auth:
                     "WHERE m.group_id=? ORDER BY (u.role='leader') DESC,u.id", (gid,))]
 
     def can_manage_members(self, user: db_mod.CompatRow) -> bool:
-        if user["role"] != "leader" or not user["group_id"]:
+        """组长默认即可管理本组成员，不再依赖管理员侧的「组员管理」开关。
+
+        多组场景下，只要用户在任意一个组里是组长，就具备成员管理能力；
+        具体到某组的操作仍由 can_manage_group(uid, gid) 校验该组 leader_id。
+        """
+        if user["role"] != "leader":
             return False
-        g = self.db.execute("SELECT leader_id,leader_can_invite FROM groups WHERE id=?",
-                            (user["group_id"],)).fetchone()
-        return bool(g and g["leader_id"] == user["id"] and g["leader_can_invite"])
+        return bool(self.db.execute(
+            "SELECT 1 FROM groups WHERE leader_id=? LIMIT 1", (user["id"],)).fetchone())
 
     def can_manage_group(self, uid: str, gid: str) -> bool:
         u = self.user(uid)

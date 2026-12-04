@@ -48,7 +48,7 @@ docker run -d --name familyparcel \
 ```bash
 docker ps --filter name=familyparcel
 docker logs -f familyparcel
-curl http://127.0.0.1:8793/health    # {"version":"4.8.0", ...}
+curl http://127.0.0.1:8793/health    # {"version":"4.8.1", ...}
 ```
 
 ### 2.2 Docker Compose 部署（推荐长期运行）
@@ -188,7 +188,7 @@ tail -f dump/run.log
 看到 `启动 run_scrapers` 且 `/health` 正常即就绪：
 
 ```bash
-curl http://127.0.0.1:8793/health    # {"version":"4.8.0", ...}
+curl http://127.0.0.1:8793/health    # {"version":"4.8.1", ...}
 curl http://127.0.0.1:8791/health    # {"ok": true}
 ```
 

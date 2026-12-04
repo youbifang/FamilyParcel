@@ -172,19 +172,27 @@ class GroupMemberTests(unittest.TestCase):
             "leader")
 
     def test_leader_can_manage_by_default(self):
-        """组长默认即可管理本组成员（leader_can_invite 默认开启）。"""
+        """组长默认即可管理本组成员，不依赖任何后台开关。"""
         auth = main.HUB.auth
-        row = auth.db.execute(
-            "SELECT leader_can_invite FROM groups WHERE id='home'").fetchone()
-        self.assertEqual(row["leader_can_invite"], 1)
         self.assertTrue(auth.can_manage_members(auth.user("leader")))
-        # 新建组也默认开启。
+        # 新建组的组长同样默认具备管理权限。
         auth.create_group("home2", "第二组")
         auth.create_user("leader2", "组长2", "StrongPass1!", "leader", "home2")
         auth.set_group_leader("home2", "leader2")
-        row2 = auth.db.execute(
-            "SELECT leader_can_invite FROM groups WHERE id='home2'").fetchone()
-        self.assertEqual(row2["leader_can_invite"], 1)
+        self.assertTrue(auth.can_manage_members(auth.user("leader2")))
+
+    def test_manage_permission_ignores_legacy_switch(self):
+        """回归：即便旧的 leader_can_invite 开关被关掉，组长依然能管理。"""
+        auth = main.HUB.auth
+        auth.db.execute(
+            "UPDATE groups SET leader_can_invite=0 WHERE id='home'")
+        auth.db.commit()
+        self.assertTrue(auth.can_manage_members(auth.user("leader")))
+        self._login("leader")
+        # 组长接口（读取本组成员）不再因旧开关关闭而 403。
+        r = self.client.get("/api/v1/leader/members")
+        self.assertEqual(r.status_code, 200)
+        self.assertIn("bob", [m["id"] for m in r.json()["members"]])
 
 
 if __name__ == "__main__":

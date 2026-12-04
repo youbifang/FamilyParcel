@@ -4,7 +4,7 @@ import PlatformMark from './components/PlatformMark'
 import { LoginVerification } from './components/LoginVerification'
 import { ADMIN_URL, API_BASE, api, fmtTime, platformName, post } from './lib/api'
 import type {
-  GroupMember, Invite, JoinRequest, JoinRequests, Me, Member, Note, NotifyPrefs, Parcel,
+  GroupMember, Invite, JoinRequest, JoinRequests, Me, Note, NotifyPrefs, Parcel,
   BindAccount, User, UserGroup, Version,
 } from './types'
 
@@ -476,7 +476,6 @@ export default function App() {
   const [avatarBusy, setAvatarBusy] = useState(false)
   const [mcOld, setMcOld] = useState('')
   const [mcNew, setMcNew] = useState('')
-  const [members, setMembers] = useState<Member[]>([])
   const [newMemberId, setNewMemberId] = useState('')
   const [newMemberName, setNewMemberName] = useState('')
   const [newMemberPw, setNewMemberPw] = useState('')
@@ -733,13 +732,6 @@ export default function App() {
     finally { liveBusyRef.current = false }
   }, [loadJoinRequests, loadNotes])
 
-  const loadMembers = useCallback(async () => {
-    try {
-      const j = await api<{ members: Member[] }>('/api/v1/leader/members')
-      setMembers(j.members || [])
-    } catch (e: any) { notify(`成员列表读取失败：${e.message}`) }
-  }, [notify])
-
   useEffect(() => {
     void load()
     api<Version>('/api/v1/version').then(setVersion).catch(() => {})
@@ -770,10 +762,6 @@ export default function App() {
       if (toastTimer.current) window.clearTimeout(toastTimer.current)
     }
   }, [load, refreshLive, notify])
-
-  useEffect(() => {
-    if (tab === 'groups' && me?.can_manage_members) void loadMembers()
-  }, [tab, me?.can_manage_members, loadMembers])
 
   // 人工协助：每 1.2s 拉一次容器浏览器画面，遇到验证码/安全验证时由用户自己点选输入。
   useEffect(() => {
@@ -938,7 +926,7 @@ export default function App() {
   async function doLogout() {
     await post('/api/v1/logout').catch(() => {})
     setMe(prev => (prev ? { ...prev, logged_in: false } : prev))
-    setItems([]); setAccounts([]); setMembers([]); setQr(null); closeForm()
+    setItems([]); setAccounts([]); setQr(null); closeForm()
     void loadChallenge()
   }
 
@@ -1156,15 +1144,7 @@ export default function App() {
         id: newMemberId.trim().toLowerCase(), username: newMemberName.trim(), password: newMemberPw,
       })
       setNewMemberId(''); setNewMemberName(''); setNewMemberPw('')
-      notify('组员已添加'); closeForm(); await loadMembers(); await load()
-    } catch (e: any) { notify(`失败：${e.message}`) }
-  }
-
-  async function removeMember(id: string) {
-    if (!window.confirm(`删除组员 ${id}？其取件记录会保留。`)) return
-    try {
-      await post('/api/v1/leader/user/remove', { id })
-      notify('组员已删除'); await loadMembers(); await load()
+      notify('组员已添加'); closeForm(); await load()
     } catch (e: any) { notify(`失败：${e.message}`) }
   }
 
@@ -1255,7 +1235,7 @@ export default function App() {
     if (!gid || !to) { notify('请先选择要接任的组员', 'error'); return }
     try {
       const j: any = await post('/api/v1/groups/transfer', { group_id: gid, to_id: to })
-      notify(j.message || '已转让'); setTransferTo(''); closeForm(); await load(); await loadMembers()
+      notify(j.message || '已转让'); setTransferTo(''); closeForm(); await load()
     } catch (e: any) { notify(`失败：${e.message}`) }
   }
 
@@ -1829,39 +1809,12 @@ export default function App() {
               )}
 
               {isLeader && (
-                <div className="grid gap-4 lg:grid-cols-[1.2fr_.8fr]">
-                  <div className="card p-5 sm:p-6">
-                    <div className="eyebrow">My family</div>
-                    <h2 className="mt-1.5 text-lg font-semibold tracking-tight text-slate-900">成员管理</h2>
-                    <p className="mt-1 text-xs text-slate-500">你只能管理本组成员，不能修改全局设置或查看其他家庭。</p>
-                    <div className="mt-5 space-y-2">
-                      {members.map(m => (
-                        <div key={m.id} className="surface flex flex-wrap items-center gap-3 p-3">
-                          <Avatar uid={m.id} name={m.username} size="sm" />
-                          <div className="min-w-0 flex-1">
-                            <div className="truncate text-sm font-medium text-slate-800">{m.username}</div>
-                            <div className="text-[11px] text-slate-400">{m.id}</div>
-                          </div>
-                          <span className={`badge ${m.role === 'leader' ? 'bg-indigo-50 text-indigo-700' : m.role === 'admin' ? 'bg-slate-900 text-white' : 'bg-slate-100 text-slate-500'}`}>
-                            {roleLabel[m.role] || m.role}
-                          </span>
-                          {m.role === 'user' && (
-                            <button className="btn btn-danger px-2.5 py-1.5 text-xs" onClick={() => void removeMember(m.id)}>
-                              <Icon name="trash" className="h-3.5 w-3.5" />删除
-                            </button>
-                          )}
-                        </div>
-                      ))}
-                      {members.length === 0 && <p className="py-6 text-center text-xs text-slate-500">暂无成员，可从右侧添加。</p>}
-                    </div>
-                  </div>
-                  <div className="card h-fit p-5 sm:p-6">
-                    <div className="flex items-center gap-2 text-sm font-semibold text-slate-900"><Icon name="plus" className="h-4 w-4 text-indigo-600" />添加组员</div>
-                    <p className="mt-1 text-xs text-slate-500">新组员登录后可以绑定自己的电商平台账号。</p>
-                    <button className="btn btn-accent mt-5 w-full" onClick={() => {
-                      setNewMemberId(''); setNewMemberName(''); setNewMemberPw(''); openForm('member')
-                    }}>填写添加表单</button>
-                  </div>
+                <div className="card p-5 sm:p-6">
+                  <div className="flex items-center gap-2 text-sm font-semibold text-slate-900"><Icon name="plus" className="h-4 w-4 text-indigo-600" />添加组员</div>
+                  <p className="mt-1 text-xs text-slate-500">新组员登录后可以绑定自己的电商平台账号。查看或移出成员请点上方「查看成员」。</p>
+                  <button className="btn btn-accent mt-5 w-full" onClick={() => {
+                    setNewMemberId(''); setNewMemberName(''); setNewMemberPw(''); openForm('member')
+                  }}>填写添加表单</button>
                 </div>
               )}
             </div>

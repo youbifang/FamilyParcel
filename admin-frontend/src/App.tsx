@@ -443,14 +443,6 @@ export default function App() {
     }
   }
 
-  async function setGroupInvite(g: Group, enabled: boolean): Promise<boolean> {
-    setGroups(prev => prev.map(x => x.id === g.id ? { ...x, leader_can_invite: enabled } : x))
-    const ok = await action('/api/v1/admin/group/invite', { id: g.id, enabled },
-      enabled ? '已允许组长管理组员' : '已收回组长管理权限')
-    if (!ok) setGroups(prev => prev.map(x => x.id === g.id ? { ...x, leader_can_invite: !!g.leader_can_invite } : x))
-    return ok
-  }
-
   async function toggleAccountState(a: AccountState, enabled: boolean): Promise<boolean> {
     setAccounts(prev => prev.map(x => x.id === a.id ? { ...x, disabled: !enabled } : x))
     const ok = await action('/api/v1/accounts/toggle', { id: a.id, enabled },
@@ -808,7 +800,7 @@ export default function App() {
                           }}>删除</button>
                         </div>
                       </div>
-                      <div className="mt-3 grid gap-2 border-t border-slate-100 pt-3 sm:grid-cols-2">
+                      <div className="mt-3 border-t border-slate-100 pt-3">
                         <div className="flex min-h-[58px] flex-col justify-center rounded-xl border border-slate-200 px-3 py-2 transition-colors hover:border-slate-300 hover:bg-slate-50/60">
                           <span className="text-[11px] text-slate-500">本组组长（主账号）</span>
                           <select className="mt-1 w-full max-w-full rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs text-slate-800 outline-none transition focus:border-blue-500 focus:ring-4 focus:ring-blue-500/10"
@@ -821,14 +813,6 @@ export default function App() {
                               .filter(u => u.role !== 'admin')
                               .map(u => <option key={u.id} value={u.id}>{u.username}（{u.id}）</option>)}
                           </select>
-                        </div>
-                        <div className="flex min-h-[58px] items-center justify-between gap-2 rounded-xl border border-slate-200 px-3 py-2 transition-colors hover:border-slate-300 hover:bg-slate-50/60">
-                          <span>
-                            <span className="block text-xs text-slate-700">组长可管理组员</span>
-                            <span className="block text-[10px] text-slate-400">仅限本组增删成员</span>
-                          </span>
-                          <Switch label="组长可管理组员" checked={!!g.leader_can_invite}
-                            onChange={v => setGroupInvite(g, v)} />
                         </div>
                       </div>
                     </div>

@@ -81,7 +81,7 @@ class NoDefaultGroupTests(unittest.TestCase):
         self.assertTrue(self.hub.auth.create_user("mom", "Mom", "secret1", "user", "home")[0])
         invite, msg = self.hub.auth.create_invite("group", "home", "mom")
         self.assertIsNone(invite)
-        self.assertIn("授权", msg)
+        self.assertIn("组长或管理员", msg)
 
 
 if __name__ == "__main__":

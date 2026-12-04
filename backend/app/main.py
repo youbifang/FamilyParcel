@@ -1494,7 +1494,7 @@ def remove_member(uid: str, actor: str) -> tuple[bool, str]:
 def require_leader(request: Request):
     u = require_user(request)
     if not HUB.auth.can_manage_members(u):
-        raise ApiError(403, "需要组长权限（且管理员已开放组员管理）")
+        raise ApiError(403, "需要组长权限")
     return u
 
 
