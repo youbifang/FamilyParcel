@@ -40,7 +40,10 @@ UA_MOBILE = (
 # 协助画面「切手机验证码登录」的目标页（只允许这些固定目标，防 SSRF）。
 MOBILE_LOGIN_TARGETS = {
     "jd-h5": {
-        "url": "https://passport.jd.com/uc/login",
+        # passport.jd.com 是电脑版扫码页，即使覆盖手机 UA 也仍出 PC 二维码。
+        # 手机 H5 登录页走 plugin.m.jd.com（手机号 + 短信验证码），
+        # 登录后按 returnurl 回到 m.jd.com。
+        "url": "https://plugin.m.jd.com/login/login?appid=300&returnurl=https%3A%2F%2Fm.jd.com%2F",
         "mobile": True,
     },
 }
@@ -133,7 +136,10 @@ LOGGED_IN_URL_PARTS = {
     # 以及原有 PC 扫码落地页。注意 login_redirect_ok 会排除 path/netloc 含
     # login/passport 的 URL，所以这些落地页不会被误判成「还在登录页」。
     "jd": ["home.jd.com", "order.jd.com", "trade.m.jd.com",
-           "m.jd.com/mycenter", "home.m.jd.com"],
+           "m.jd.com/mycenter", "home.m.jd.com",
+           # H5 登录 returnurl 是 m.jd.com/ 首页；只作为「触发真校验」的信号，
+           # 真正的成功仍要 login_confirmed 去订单页核实，不会误判未登录首页。
+           "m.jd.com/"],
     "pdd": ["mobile.pinduoduo.com/index.html", "mobile.pinduoduo.com/personal.html",
             "mobile.pinduoduo.com/orders.html"],
     "taobao": ["i.taobao.com/my_itaobao", "buyertrade.taobao.com"],
@@ -241,8 +247,9 @@ class Scraper:
         """协助画面里把当前页切到手机 H5 登录页（手机号 + 短信验证码）。
 
         采集器 context 是桌面 UA + 1440 宽视口，直接 goto 手机站会被识别成
-        PC 访问、跳回电脑版扫码页。这里用 CDP 临时覆盖当前页 UA 与视口，
-        只影响这个登录页，不改动 context 本身（抓取订单仍用桌面 UA）。
+        PC 访问、跳回电脑版扫码页。这里用 CDP 覆盖当前页 UA 与视口并保持
+        会话存活（detach 会让覆盖立即失效），只影响这个登录页，不改动
+        context 本身（抓取订单仍用桌面 UA）。
         返回实际打开的 URL，便于前端提示与日志核对。
         """
         cfg = MOBILE_LOGIN_TARGETS.get(target) or {}
@@ -257,15 +264,26 @@ class Scraper:
                 cdp.send("Emulation.setDeviceMetricsOverride", {
                     "width": 390, "height": 844, "deviceScaleFactor": 2, "mobile": True,
                 })
+                cdp.send("Emulation.setTouchEmulationEnabled", {
+                    "enabled": True, "maxTouchPoints": 1,
+                })
+            page.goto(url, wait_until="domcontentloaded", timeout=120_000)
+            page.wait_for_timeout(2500)
+            # CDP 覆盖是「会话级」的：detach 后 Chrome 会立刻还原 UA/视口，
+            # 页面就会以电脑版重渲染（用户截图里的 PC 二维码就是这么来的）。
+            # 把会话挂在 page 上保活，后续协助截屏/输入都保持手机模式。
+            try:
+                setattr(page, "_fp_mobile_cdp", cdp)
+                cdp = None
+            except Exception:
+                pass
+            return page.url or url
         finally:
             if cdp:
                 try:
                     cdp.detach()
                 except Exception:
                     pass
-        page.goto(url, wait_until="domcontentloaded", timeout=120_000)
-        page.wait_for_timeout(2500)
-        return page.url or url
 
     def open_context(self, pw, headless: bool = True,
                      fresh: bool = False) -> BrowserContext:

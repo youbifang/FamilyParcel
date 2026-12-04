@@ -81,9 +81,12 @@ class LoginDetectionTest(unittest.TestCase):
             _FakePage("https://m.jd.com/mycenter/index.html")))
         self.assertTrue(s.login_redirect_ok(
             _FakePage("https://home.m.jd.com/index.html")))
+        self.assertTrue(s.login_redirect_ok(_FakePage("https://m.jd.com/")))
         # 手机登录页本身（含 login/passport）仍不能算成功。
         self.assertFalse(s.login_redirect_ok(
             _FakePage("https://passport.jd.com/uc/login")))
+        self.assertFalse(s.login_redirect_ok(_FakePage(
+            "https://plugin.m.jd.com/login/login?appid=300&returnurl=https%3A%2F%2Fm.jd.com%2F")))
 
     def test_pdd_redirect_url_detected(self):
         from scrapers import PddScraper
@@ -287,14 +290,20 @@ class MobileLoginSwitchTest(unittest.TestCase):
         out = s.switch_mobile_login(page, "jd-h5")
 
         self.assertEqual(out, MOBILE_LOGIN_TARGETS["jd-h5"]["url"])
-        self.assertEqual(page.goto_url, "https://passport.jd.com/uc/login")
+        # 必须是手机 H5 登录页；passport.jd.com 是 PC 扫码页，覆盖 UA 也没用。
+        self.assertTrue(page.goto_url.startswith("https://plugin.m.jd.com/login/login?"))
+        self.assertIn("returnurl=https%3A%2F%2Fm.jd.com%2F", page.goto_url)
         methods = [m for m, _ in sent]
         self.assertIn("Network.setUserAgentOverride", methods)
         self.assertIn("Emulation.setDeviceMetricsOverride", methods)
+        self.assertIn("Emulation.setTouchEmulationEnabled", methods)
         ua_call = [p for m, p in sent if m == "Network.setUserAgentOverride"][0]
         self.assertEqual(ua_call["userAgent"], UA_MOBILE)
         metric = [p for m, p in sent if m == "Emulation.setDeviceMetricsOverride"][0]
         self.assertTrue(metric["mobile"])
+        # CDP 会话必须保活：detach 后 UA/视口会被还原，页面变回电脑版。
+        self.assertNotIn("detach", methods)
+        self.assertIsNotNone(getattr(page, "_fp_mobile_cdp", None))
 
     def test_switch_mobile_login_rejects_unknown_target(self):
         from scrapers import JdScraper
