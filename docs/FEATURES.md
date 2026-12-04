@@ -1,6 +1,6 @@
 # Features (English)
 
-This page describes the full capabilities of FamilyParcel 4.7.8. Roles: **Admin** (global), **Leader** (per group), **Member** (personal).
+This page describes the full capabilities of FamilyParcel 4.7.9. Roles: **Admin** (global), **Leader** (per group), **Member** (personal).
 
 ## 1. Pickup board
 
@@ -47,7 +47,7 @@ This page describes the full capabilities of FamilyParcel 4.7.8. Roles: **Admin*
 - **Multiple groups**: join several family groups; switch the view scope at the top and the board, accounts and notes filter together.
 - **Private space for ungrouped users**: new registrations belong to no group; their pickups go to `self:<uid>`, visible only to them. Admin can assign a group when creating a member. Private pickups never leak into a group after joining.
 - **Leave & delete**: leaving a group keeps data; full account deletion removes the account and related records.
-- **Leader transfer**: transfer leadership with automatic demotion; optionally stop sharing a group.
+- **Leader transfer**: transfer leadership with automatic demotion; candidates come from current group members (excluding yourself, admins and disabled members) and do not require the member-management switch; optionally stop sharing a group.
 
 ## 5. Notes
 

@@ -846,6 +846,11 @@ export default function App() {
       setMembersGroup(gid)
       if (gid) void loadGroupMembers(gid)
     }
+    if (kind === 'transfer') {
+      // 转让候选必须来自当前组，而不是组长主组 / leader/members（后者依赖「组员管理」开关）。
+      const gid = params?.group || ''
+      if (gid) void loadGroupMembers(gid)
+    }
     if (kind === 'join' && userGroups.length === 1) setPullGroup(userGroups[0].id)
     if (kind === 'message') {
       const groups = isAdmin ? (me?.groups || []) : userGroups
@@ -900,6 +905,13 @@ export default function App() {
     if (!gid) return
     setMembersGroup(gid)
     if (gid !== groupMembersFor) void loadGroupMembers(gid)
+  }, [formKind, formHash, groupMembersFor, loadGroupMembers])
+
+  // 直接带 #/form/transfer?group=... 打开时加载当前组成员作为转让候选。
+  useEffect(() => {
+    if (formKind !== 'transfer') return
+    const gid = formParams.get('group') || ''
+    if (gid && gid !== groupMembersFor) void loadGroupMembers(gid)
   }, [formKind, formHash, groupMembersFor, loadGroupMembers])
 
   useEffect(() => { setPendingPage(1); setPickedPage(1) }, [packageSearch])
@@ -2835,13 +2847,17 @@ export default function App() {
 
             {formKind === 'transfer' && (
               <>
-                <p className="text-xs leading-relaxed text-slate-500">转让后你会自动降为普通成员。组内没有其他成员时不能转让。</p>
+                <p className="text-xs leading-relaxed text-slate-500">转让后你会自动降为普通成员。组内没有其他可接任的成员时不能转让。</p>
                 <Field label="新组长">
                   <select className="input" value={transferTo} onChange={e => setTransferTo(e.target.value)}>
                     <option value="">请选择本组成员</option>
-                    {members.filter(m => m.id !== user?.id).map(m => <option key={m.id} value={m.id}>{m.username}（{m.id}）</option>)}
+                    {groupMembers.filter(m => m.id !== user?.id && m.role !== 'admin' && !m.disabled)
+                      .map(m => <option key={m.id} value={m.id}>{m.username}（{m.id}）</option>)}
                   </select>
                 </Field>
+                {groupMembersFor !== (formParams.get('group') || '') && (
+                  <p className="text-xs text-slate-400">正在加载本组成员…</p>
+                )}
                 <button className="btn btn-accent w-full" onClick={() => void transferGroup(formParams.get('group') || '')}>确认转让</button>
               </>
             )}

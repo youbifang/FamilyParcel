@@ -118,6 +118,28 @@ class GroupMemberTests(unittest.TestCase):
         self.assertTrue(any("没有被删除" in text for _, title, text in calls
                             if title == "群成员剔除"))
 
+    def test_leader_can_transfer_without_member_manage_switch(self):
+        """组长转让不依赖「组员管理」开关，候选必须来自当前组成员。"""
+        # 默认 leader_can_invite=0，can_manage_members 为 False（复现用户场景）。
+        self.assertFalse(main.HUB.auth.can_manage_members(main.HUB.auth.user("leader")))
+
+        self._login("leader")
+        # 转让候选接口只要求是当前组成员，组长一定能拿到。
+        r = self.client.get("/api/v1/groups/members?group_id=home")
+        self.assertEqual(r.status_code, 200)
+        candidates = [m["id"] for m in r.json()["members"]]
+        self.assertIn("bob", candidates)
+        self.assertIn("leader", candidates)
+        self.assertNotIn("admin", candidates)
+
+        # 即使没开组员管理，现任组长依然能完成转让。
+        r = self.client.post("/api/v1/groups/transfer",
+                             json={"group_id": "home", "to_id": "bob"})
+        self.assertEqual(r.status_code, 200)
+        row = main.HUB.auth.db.execute(
+            "SELECT leader_id FROM groups WHERE id=?", ("home",)).fetchone()
+        self.assertEqual(row["leader_id"], "bob")
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
