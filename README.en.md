@@ -1,9 +1,28 @@
 # FamilyParcel · Family Pickup-Code Aggregator
 
-> Aggregate pickup codes from Taobao, Pinduoduo and JD into one place. See what's waiting, whose it is, and where it's stored at a glance.
-> Single-port deployment: frontend, admin panel and API served together. Built-in permissions, group isolation, notifications and assisted verification.
+> Aggregate pickup codes from Taobao, Pinduoduo and JD into one board. See what's waiting, whose it is, and where it's stored at a glance.
+> Single-port deployment: frontend, admin panel and API served together. Built-in three-tier permissions, group isolation, multi-channel notifications and assisted verification.
 
 [中文](README.md) · [Deployment Guide](docs/DEPLOY.md) · [Features](docs/FEATURES.md) · [Credits](docs/CREDITS.md)
+
+---
+
+## Contents
+
+- [What it is](#what-it-is)
+- [Default login (read this first)](#default-login-read-this-first)
+- [Features at a glance](#features-at-a-glance)
+- [Installation](#installation)
+  - [Option A: fnOS App Center](#option-a-fnos-app-center-recommended-for-fnos-users)
+  - [Option B: Docker single image](#option-b-docker-single-image-recommended-for-linux--nas)
+  - [Option C: From source](#option-c-from-source-for-custom-scrapers-or-external-databases)
+- [First-time setup](#first-time-setup)
+- [Project layout](#project-layout)
+- [FAQ](#faq)
+- [Development & tests](#development--tests)
+- [Security notes](#security-notes)
+
+Current version: **4.8.1**. Designed for a home NAS (fnOS / Synology / QNAP), a soft router, or any always-on Linux host.
 
 ---
 
@@ -11,13 +30,31 @@
 
 In many households, pickup codes are scattered across everyone's phones — one parent uses Taobao, another JD, the kids use Pinduoduo — so picking up a parcel means hunting for "where did that code go". FamilyParcel solves this:
 
-- **Automatic collection**: headless browsers log into store accounts on your server and periodically fetch waiting parcels and pickup codes;
-- **Unified board**: one shared board showing pickup code, item, platform, storage location (e.g. Cainiao station, locker, guard desk) and status;
-- **Group isolation**: split data by family group so nothing leaks between groups, or stay ungrouped with a private space;
-- **Proactive notifications**: new arrivals, long-pending pickups and family notes pushed through each person's own configured channels;
-- **QR + assisted verification**: when a slider / SMS / voice challenge appears, watch the collector's browser live in the frontend and complete it yourself.
+- **Automatic collection**: headless browsers (Playwright + Chromium) log into store accounts on your server and fetch waiting parcels and codes every **15 minutes**, with an immediate scrape right after binding;
+- **Unified board**: one shared board showing pickup code, item, platform, storage location (Cainiao station / locker / guard desk / supermarket…) and status, refreshed near-real-time (silent update every 6 seconds);
+- **Group isolation**: split data by family group so nothing leaks between groups; a user can join multiple groups or stay ungrouped in a private space;
+- **Proactive notifications**: new arrivals, long-pending pickups, family notes, join requests and more, pushed through each person's own channels (Bark / Email / Telegram / WeCom / DingTalk / Webhook), deduplicated so each event notifies once;
+- **QR + assisted verification**: when a slider / SMS / voice challenge appears, watch the collector's browser live in the frontend and complete it yourself — no technical config needed.
 
-Current version: **4.8.1**. Designed for a home NAS, soft router, or any always-on Linux host.
+> Scrapers for Kuaishou / Douyin / Dewu remain in the repo but are disabled by default: their page structures and anti-bot measures are not yet mature.
+
+---
+
+## Default login (read this first)
+
+**The most frequently asked question — read this section before anything else.**
+
+| Item | Value |
+| --- | --- |
+| Default username | `admin` |
+| Default password | `admin` |
+| First login | **The first frontend login forces a password change** (min. 6 characters): enter old password `admin` plus a new one |
+| Admin panel login | After changing the password, log into the admin panel with the **new password** (the frontend session is not shared) |
+| Frontend URL | `http://<YOUR_IP>:<PORT>/`, e.g. `http://192.168.1.10:8793/` |
+| Admin URL | `http://<YOUR_IP>:<PORT>/admin/`, or click "Admin" at the top right after login |
+| Port | Docker default **8793**; fnOS App Center default **8794** (the container always uses 8793 internally) |
+
+> ⚠️ **Security note**: `admin/admin` is a public default. **Change the password first** before letting family members or other devices on the LAN use it. If you forget it, see [Deployment Guide → FAQ](docs/DEPLOY.md#10-faq) to reset.
 
 ---
 
@@ -25,32 +62,43 @@ Current version: **4.8.1**. Designed for a home NAS, soft router, or any always-
 
 | Area | Capabilities |
 | --- | --- |
-| Pickup board | Multi-platform aggregation, search, pagination, freshness flags, storage-location detection, status flow (in transit / out for delivery / arrived / picked) |
-| Store integration | Taobao / Pinduoduo / JD; QR login, cookie import, assisted verification; members self-manage their own bindings |
-| Access control | Admin / Leader / Member roles; controlled registration, invite codes, login throttling, CAPTCHA and optional slider |
-| Groups & privacy | Multiple groups per user; group & personal invites; private pickup codes; keep data on leaving, full account deletion |
-| Notes & notify | Group notes with per-user read state, search and bulk hide; six channels (Bark / Email / Telegram / WeCom / DingTalk / Webhook) with per-channel tests |
-| Personalization | Avatars (configurable storage path; fnOS accepts the real NAS path), personal settings, notification preferences; source installs can change the port in admin, single-image / fnOS installs use the host mapping |
-| Operations | SQLAlchemy multi-DB (SQLite / PostgreSQL / MySQL / MariaDB / SQL Server / Oracle), health checks, permission self-check, DB migration tool |
+| Pickup board | Multi-platform aggregation, `hub_key` dedup, status flow (in transit / out for delivery / arrived / picked), freshness flags, storage-location detection, search & pagination, manual entry, private codes, unread badges, 6-second near-real-time refresh |
+| Store integration | Taobao / Pinduoduo / JD; QR login, cookie import and assisted verification; members self-manage bindings; unbinding clears login state but keeps history |
+| Access control | Admin (global) / Leader (group) / Member (personal); controlled registration, invite codes, login throttling, image CAPTCHA and optional slider |
+| Groups & privacy | Multiple groups per user, private space without a group, two-way confirmed invites (group & personal codes), leader transfer, member view/remove, keep data on leaving, full account deletion |
+| Notes | Group notes (single or @all), avatar bubbles, per-user read state, search & pagination, bulk hide, push on new notes |
+| Notifications | Six channels (Bark / Email / Telegram / WeCom / DingTalk / Webhook), per-user config and per-channel tests, 9 event types, dedup by event+user, quiet hours |
+| Personalization | Avatar upload (configurable storage path; fnOS accepts the real NAS path), personal settings, notification preferences |
+| Operations | GHCR multi-arch single image (amd64/arm64), health checks, permission self-check, SQLAlchemy multi-DB (SQLite/PostgreSQL/MySQL/MariaDB/SQL Server/Oracle), cross-DB migration tool |
 
-See the [Features guide](docs/FEATURES.md) for the full list.
+See the [Features guide](docs/FEATURES.md) for the full detail of every feature.
 
 ---
 
-## Quick start
+## Installation
 
-Two ways to deploy: **just want it running? Use Option A (single image, recommended)**. **Need to change scrapers or an external database? Use Option B (from source)**. Full details: [Deployment Guide](docs/DEPLOY.md).
+Pick one of three ways. **Just want it running? Use A or B. Need custom scrapers or an external database? Use C.**
 
-### Option A: GHCR single image (easiest, recommended)
+### Option A: fnOS App Center (recommended for fnOS users)
 
-The image `ghcr.io/727944507/familyparcel:latest` bundles the API + collector in one container for amd64 / arm64, with Chromium included. Tokens are generated and paired on first boot — **no cloning and no manual secret setup**.
+Published on the fnOS App Center — search for "**家庭取件码共享**" (Family Pickup-Code Sharing) and install; or install the signed `familyparcel.fpk` from this project manually.
 
-**A1. Plain Docker command**
+1. fnOS desktop → **App Center** → search "家庭取件码共享" → Install;
+2. The wizard asks for an access port; default **8794** (8793 is reserved for the container — do not use 8793). If occupied, the system prompts you to pick another;
+3. The image is ~2.9 GB, so **first install takes about 5–10 minutes**. The progress bar lingering at 55% is normal — do not cancel or reinstall. Reinstalls with a cached image take 1–3 minutes;
+4. Open `http://<NAS_IP>:8794/`, log in with `admin / admin` and **change the password immediately**.
+
+> On uninstall, the wizard offers "Keep data (recommended)" or "Delete all data" — always choose **Keep data** when upgrading or reinstalling.
+
+The signed package is on [GitHub Releases](https://github.com/727944507/FamilyParcel/releases) as `familyparcel.fpk`; import it via "Manual / Local install" in the App Center. Full steps: [Deployment Guide](docs/DEPLOY.md#2-fnos-app-center-installation).
+
+### Option B: Docker single image (recommended for Linux / NAS)
+
+The GHCR single image `ghcr.io/727944507/familyparcel:latest` bundles API + collector in one container for `linux/amd64` and `linux/arm64`, with Chromium included. Tokens are generated and paired on first boot — **no cloning, no manual secret setup**.
+
+**B1. One-liner (docker run)**
 
 ```bash
-# Optional: pull first (docker run also pulls automatically)
-docker pull ghcr.io/727944507/familyparcel:latest
-
 docker run -d --name familyparcel \
   --restart unless-stopped \
   -e TZ=Asia/Shanghai \
@@ -59,13 +107,14 @@ docker run -d --name familyparcel \
   ghcr.io/727944507/familyparcel:latest
 ```
 
-- `-p 8793:8793`: host port : container port (container always uses 8793). Change the left side, e.g. `-p 8888:8793`; add `-e FP_EXTERNAL_PORT=8888` so the admin panel shows the same access port (the fnOS package injects it automatically);
-- `-v familyparcel-data:/app/data`: named volume for the database, config, login states, QR codes, logs and avatars — data survives container removal;
-- `--restart unless-stopped`: start on boot and restart on failure; `TZ` affects the collection schedule and log timestamps.
+**B2. Docker Compose (recommended for long-running installs)**
 
-**A2. Docker Compose (recommended for long-running installs)**
+```bash
+curl -O https://raw.githubusercontent.com/727944507/FamilyParcel/main/docker-compose.image.yml
+docker compose -f docker-compose.image.yml up -d
+```
 
-Create `docker-compose.yml`:
+Or create `docker-compose.yml`:
 
 ```yaml
 services:
@@ -74,7 +123,7 @@ services:
     container_name: familyparcel
     restart: unless-stopped
     ports:
-      - "8793:8793"          # change the left side for another host port
+      - "8793:8793"          # left side is the host port; change to e.g. 8888
     volumes:
       - ./data:/app/data     # all persistent data
     environment:
@@ -82,62 +131,44 @@ services:
       - FP_EXTERNAL_PORT=8793   # match the host port; shown in the admin panel
 ```
 
-Or download the matching file from the repo:
-
-```bash
-curl -O https://raw.githubusercontent.com/727944507/FamilyParcel/main/docker-compose.image.yml
-docker compose -f docker-compose.image.yml up -d
-```
-
 ```bash
 docker compose ps                            # status
 docker compose logs -f                       # logs
-docker compose pull && docker compose up -d  # upgrade the image
-docker compose down                          # stop/remove container, keep ./data
+docker compose pull && docker compose up -d  # upgrade
+docker compose down                          # stop, keep data
 ```
 
-**First access and default login**
+- Change host port: edit the left side of `-p` (e.g. `-p 8888:8793`) and set `FP_EXTERNAL_PORT=8888`; **the container port 8793 is fixed — don't change the right side**;
+- Data: the volume / `./data` holds the database, config, login states, QR codes, logs and avatars — data survives container removal;
+- Collector port 8791 is internal-only — **never expose it to the internet**;
+- Health check: `curl http://<YOUR_IP>:8793/health` should return `{"version":"4.8.1", ...}`.
 
-- Frontend `http://<YOUR_IP>:8793/`, admin panel `http://<YOUR_IP>:8793/admin/`; use the new host port if you changed `-p`;
-- In single-image / fnOS installs the admin "Server Port" card is read-only: it shows the external access port and the fixed internal port 8793. Change the host port via `-p`, or in fnOS via "Settings → Access Port" (the system checks port availability);
-- Default user `admin`, default password `admin`. **The first frontend login forces a password change (at least 6 characters); use the new password for the admin panel**;
-- Add family members in the admin panel with roles (Admin / Leader / Member). Each member binds Taobao / Pinduoduo / JD under frontend "Platform Accounts" — QR login, cookie import or assisted verification; configure and test notification channels under "Personal Settings → Notifications";
-- Health check: `curl http://<YOUR_IP>:8793/health` should return `{"version":"4.8.1", ...}`. Binding triggers an immediate scrape, then collection runs every 15 minutes.
+Full parameter table, backup and rollback: [Deployment Guide](docs/DEPLOY.md#3-docker-single-image-deployment-recommended).
 
-> Bridge networking is enough for the single image; collector port 8791 is internal-only — never expose it publicly. For backup, upgrade/rollback and FAQ see the [Deployment Guide](docs/DEPLOY.md).
-
-### Option B: From source (for customization)
-
-For tweaking scrapers, using an external database, or running the two containers separately.
-
-### Requirements
-
-- Docker and Docker Compose
-- An always-on Linux host (Synology / fnOS / QNAP NAS all work)
-- At least 2 GB free memory (the collector browser is memory-hungry)
-
-### Three steps
+### Option C: From source (for custom scrapers or external databases)
 
 ```bash
-git clone <YOUR_REPO_URL>.git
+git clone https://github.com/727944507/FamilyParcel.git
 cd FamilyParcel
-
-# 1. Initialize: generate random tokens, prepare config and directories
-sh init.sh
-
-# 2. Start
-docker compose up -d
-
-# 3. Open
-#    Frontend http://<YOUR_IP>:8793/
-#    Admin    http://<YOUR_IP>:8793/admin/
+sh init.sh                 # generate tokens, prepare config and directories
+docker compose up -d       # start API + collector containers
 ```
 
-Log into the admin panel with `admin / admin` on first boot, **then change the default password immediately**.
+Frontend `http://<YOUR_IP>:8793/`, admin `http://<YOUR_IP>:8793/admin/`; first login `admin / admin`, then change the password. Source installs use host networking (collector 8791 listens on the host — LAN only, don't expose publicly), and the admin "Server Port" page can change the bind port.
 
-> The collector image (Playwright) downloads Chromium on first start — allow a few minutes. Logs are under `dump/`.
+Details: [Deployment Guide](docs/DEPLOY.md#4-from-source).
 
-For directory permissions, database switching and FAQ, see the [Deployment guide](docs/DEPLOY.md).
+---
+
+## First-time setup
+
+After installation, follow this order to get running in 5 minutes:
+
+1. **Change password**: log into the frontend with `admin / admin` → forced change (≥6 chars) → log into the admin panel with the new password;
+2. **Add members**: admin "Members" → add family accounts, assign roles (Admin / Leader / Member) and groups; or let members self-join with an invite code;
+3. **Bind accounts**: members bind Taobao / Pinduoduo / JD under frontend "Platform Accounts" — QR login recommended; for slider/SMS use "Assisted verification" and complete it yourself; if QR keeps failing use "Cookie import";
+4. **Configure notifications**: "Personal Settings → Notifications" → fill Bark / Email / Telegram / WeCom / DingTalk / Webhook and click "Test" on each;
+5. **See results**: binding triggers an immediate scrape, then every 15 minutes; view results on the pickup board and leave notes for family members.
 
 ---
 
@@ -154,7 +185,7 @@ FamilyParcel/
 ├── config.hub.example.json     # API config template
 ├── backend/                    # FastAPI backend (serves both UIs on one port)
 │   ├── app/                    #   HTTP layer, core logic, auth, notify, DB layer
-│   ├── tests/                  #   Unit tests (70+)
+│   ├── tests/                  #   Unit tests (96)
 │   ├── run.sh                  #   Container entrypoint
 │   └── requirements.txt
 ├── frontend/                   # React frontend (with built dist/)
@@ -164,48 +195,66 @@ FamilyParcel/
 │   ├── scrapers.py             #   Per-platform scrapers
 │   ├── parsers/                #   Pickup-code / location parsers
 │   └── alerting.py             #   Push notifications
+├── fnos-familyparcel/          # fnOS app package source and signed .fpk
 └── docs/                       # Deployment, features, credits
 ```
 
-The modules are fully separated and talk over HTTP; login state is kept in the HttpOnly cookie `fp_sid`.
+The UIs and collector talk over HTTP; login state is kept in the HttpOnly cookie `fp_sid`.
 
 ---
 
-## Development
+## FAQ
+
+**Default username/password?** `admin / admin`, forced change on first login — see [Default login](#default-login-read-this-first).
+
+**Admin panel blank / JS 404?** Admin assets are at `/admin/assets/...`. Confirm `admin-frontend/dist/` is built and mounted, then hard-refresh (Ctrl+F5).
+
+**Stuck at "Connecting to collector view…"?** Check `dump/run.log`, confirm the collector is healthy and 8791 reachable. The view uses CDP screenshots and reports a reason on failure.
+
+**No data after QR scan?** Binding triggers an immediate scrape, then every 15 minutes; if login expires, rebind or import a cookie.
+
+**Notifications not arriving?** Use the per-channel "Test" button in "Personal Settings → Notifications". Bark URL should be only `https://api.day.app/<YourKey>` without `/title/body`.
+
+**Forgot the admin password?** PBKDF2 salted hash can't be reversed but can be reset — see [Deployment Guide → FAQ](docs/DEPLOY.md#10-faq).
+
+More: [Deployment Guide → FAQ](docs/DEPLOY.md#10-faq).
+
+---
+
+## Development & tests
 
 ```bash
-# Backend tests
+# Backend tests (96)
 cd backend && python -m unittest discover -s tests -q
 
 # Frontend
 cd frontend && npm install && npm run dev
 cd frontend && npm run build
 
-# Admin (assets are served under /admin/)
+# Admin (assets served under /admin/)
 cd admin-frontend && npm install && npm run dev
 cd admin-frontend && npm run build
 ```
 
-The UIs use same-origin API paths by default; set `VITE_API_BASE` when developing against a separate backend.
+The UIs use same-origin API paths by default; set `VITE_API_BASE` when developing against a separate backend. Version history is in the `CHANGELOG` constant of `backend/app/core.py`.
 
 ---
 
 ## Security notes
 
-- Config tokens are randomly generated at deploy time (`init.sh` for source deploys, the image entrypoint for the single image); the repo only ships placeholder templates;
+- Config tokens are randomly generated at deploy time (`init.sh` for source, the image entrypoint for the single image); the repo only ships placeholder templates;
 - Login supports image CAPTCHA and an optional slider, with login-failure throttling;
 - QR links are tokenized and path-traversal safe, and the assisted view only shows your own account's browser;
 - Notification channels are hardened against SSRF and email header injection;
-- The collector port is for internal container use only — don't expose it to the internet.
+- The collector port is internal-only — don't expose it to the internet;
+- **The default `admin/admin` account must be changed on first login**.
 
 This project is intended for private, home use. Store pages change over time; parsing rules are centralized in `hub/parsers/` and can be tuned from real page dumps. Please respect each platform's terms of service and avoid commercial or high-frequency scraping.
 
 ---
 
-## Credits
+## Credits & License
 
 Major open-source components and their sources are listed in [Credits](docs/CREDITS.md). Core business logic (permissions, groups, dedup, state machine, notifications, parsers) is original to this project.
-
-## License
 
 [MIT](LICENSE)
