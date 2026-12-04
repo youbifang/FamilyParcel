@@ -90,7 +90,7 @@
 
 > 卸载时向导会让你选「保留数据（推荐）」还是「完全删除数据」——升级或重装务必选**保留数据**。
 
-手动安装包从 [GitHub Releases](https://github.com/727944507/FamilyParcel/releases) 下载 `familyparcel.fpk`（签名包），在应用中心选「手动安装 / 本地安装」导入。完整步骤见 [部署指南](docs/DEPLOY.zh-CN.md#2-飞牛-fnos-应用中心安装)。
+手动安装包从 [GitHub Releases](https://github.com/727944507/FamilyParcel/releases/tag/v4.8.1) 下载 `familyparcel.fpk`（签名包），在应用中心选「手动安装 / 本地安装」导入。完整步骤见 [部署指南](docs/DEPLOY.zh-CN.md#2-飞牛-fnos-应用中心安装)。
 
 ### 方式 B：Docker 单镜像（推荐给普通 Linux / NAS）
 

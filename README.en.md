@@ -90,7 +90,7 @@ Published on the fnOS App Center — search for "**家庭取件码共享**" (Fam
 
 > On uninstall, the wizard offers "Keep data (recommended)" or "Delete all data" — always choose **Keep data** when upgrading or reinstalling.
 
-The signed package is on [GitHub Releases](https://github.com/727944507/FamilyParcel/releases) as `familyparcel.fpk`; import it via "Manual / Local install" in the App Center. Full steps: [Deployment Guide](docs/DEPLOY.md#2-fnos-app-center-installation).
+The signed package is on [GitHub Releases](https://github.com/727944507/FamilyParcel/releases/tag/v4.8.1) as `familyparcel.fpk`; import it via "Manual / Local install" in the App Center. Full steps: [Deployment Guide](docs/DEPLOY.md#2-fnos-app-center-installation).
 
 ### Option B: Docker single image (recommended for Linux / NAS)
 

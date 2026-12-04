@@ -38,7 +38,7 @@ FamilyParcel 提供三种部署方式，本文逐一详解。先看这张对比�
 
 ### 2.2 用签名包手动安装
 
-从 [GitHub Releases](https://github.com/727944507/FamilyParcel/releases) 下载 `familyparcel.fpk`（已用飞牛开发者证书签名的正式包）：
+从 [GitHub Releases](https://github.com/727944507/FamilyParcel/releases/tag/v4.8.1) 下载 `familyparcel.fpk`（已用飞牛开发者证书签名的正式包）：
 
 1. 应用中心 → 右上角「手动安装 / 本地安装」；
 2. 选择下载好的 `familyparcel.fpk`；

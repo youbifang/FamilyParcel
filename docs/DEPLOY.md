@@ -38,7 +38,7 @@ FamilyParcel offers three deployment methods. Start with this comparison table t
 
 ### 2.2 Manual install with the signed package
 
-Download `familyparcel.fpk` from [GitHub Releases](https://github.com/727944507/FamilyParcel/releases) (signed with the fnOS developer certificate):
+Download `familyparcel.fpk` from [GitHub Releases](https://github.com/727944507/FamilyParcel/releases/tag/v4.8.1) (signed with the fnOS developer certificate):
 
 1. App Center → "Manual / Local install" at the top right;
 2. Select the downloaded `familyparcel.fpk`;
