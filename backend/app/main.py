@@ -682,7 +682,9 @@ async def security_headers(request: Request, call_next):
     """统一补齐安全响应头；HTTPS 才下发 HSTS，避免本地 HTTP 调试被强制升级。"""
     response = await call_next(request)
     response.headers.setdefault("X-Content-Type-Options", "nosniff")
-    response.headers.setdefault("X-Frame-Options", "DENY")
+    # 不设置 X-Frame-Options: DENY。飞牛 fnOS 应用中心/桌面客户端通过 iframe
+    # 嵌入本应用（父页面是 NAS 的 Web 桌面，与本应用不同源），DENY 会导致
+    # 桌面图标打开后白屏。改由下方 CSP frame-ancestors 统一、可控地管理嵌入。
     response.headers.setdefault("Referrer-Policy", "strict-origin-when-cross-origin")
     response.headers.setdefault("Permissions-Policy",
                                 "camera=(), microphone=(), geolocation=()")
@@ -698,7 +700,10 @@ async def security_headers(request: Request, call_next):
         "style-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net; "
         "img-src 'self' data: blob: https:; "
         "font-src 'self' data: https://cdn.jsdelivr.net; "
-        "connect-src 'self'; frame-ancestors 'none'; "
+        "connect-src 'self'; "
+        # 允许被飞牛 fnOS 应用中心/桌面客户端以 iframe 嵌入（父页面是 NAS 域，
+        # 与本应用不同源）。这是桌面图标/应用入口能正常打开的前提。
+        "frame-ancestors *; "
         "base-uri 'self'; form-action 'self'")
     return response
 

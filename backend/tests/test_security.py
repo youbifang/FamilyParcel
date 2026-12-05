@@ -93,8 +93,10 @@ class SecurityTests(unittest.TestCase):
     def test_security_headers_present(self):
         r = self.client.get("/health")
         self.assertEqual(r.headers.get("x-content-type-options"), "nosniff")
-        self.assertEqual(r.headers.get("x-frame-options"), "DENY")
+        # 飞牛桌面/应用中心通过 iframe 嵌入，不能下发 X-Frame-Options: DENY
+        self.assertIsNone(r.headers.get("x-frame-options"))
         self.assertIn("content-security-policy", r.headers)
+        self.assertIn("frame-ancestors *", r.headers["content-security-policy"])
         self.assertIn("referrer-policy", r.headers)
 
     def test_health_hides_database_url(self):
