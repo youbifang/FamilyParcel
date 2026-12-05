@@ -1762,17 +1762,16 @@ export default function App() {
 
         {(tab === 'pending' || tab === 'picked') && (
           <div className="card mt-5 flex flex-wrap items-center gap-2 p-3">
-            <div className="flex min-w-[220px] flex-1 items-center gap-2 rounded-xl border border-slate-200 bg-white px-3 py-2">
+            <label className="search-field min-w-[220px] flex-1">
               <Icon name="search" className="h-4 w-4 shrink-0 text-slate-400" />
-              <input className="w-full bg-transparent text-sm text-slate-800 outline-none placeholder:text-slate-400"
-                value={packageSearch} onChange={e => setPackageSearch(e.target.value)}
-                placeholder="搜索取件码 / 存放点 / 状态 / 商品 / 平台" />
+              <input value={packageSearch} onChange={e => setPackageSearch(e.target.value)}
+                placeholder="搜索取件码 / 存放点 / 商品" />
               {packageSearch && (
-                <button className="text-slate-400 hover:text-slate-600" onClick={() => setPackageSearch('')} aria-label="清除搜索">
+                <button type="button" className="search-clear" onClick={() => setPackageSearch('')} aria-label="清除搜索">
                   <Icon name="close" className="h-3.5 w-3.5" />
                 </button>
               )}
-            </div>
+            </label>
             <button className="btn btn-accent py-2 text-xs" onClick={() => openForm('manual')}>
               <Icon name="plus" className="h-3.5 w-3.5" />录入取件码
             </button>
@@ -1950,18 +1949,16 @@ export default function App() {
                 </div>
                 <div className="divider" />
                 <div className="flex flex-wrap items-center gap-2 bg-slate-50/60 px-4 py-3">
-                  <div className="relative min-w-[220px] flex-1">
-                    <Icon name="search" className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
-                    <input className="input h-10 py-0 pl-9 pr-9"
-                      value={noteQuery} onChange={e => searchNotes(e.target.value)}
-                      placeholder="搜索留言内容 / 发送人 / 接收人 / 分组" />
+                  <label className="search-field min-w-[220px] flex-1">
+                    <Icon name="search" className="h-4 w-4 shrink-0 text-slate-400" />
+                    <input value={noteQuery} onChange={e => searchNotes(e.target.value)}
+                      placeholder="搜索留言 / 发送人 / 分组" />
                     {noteQuery && (
-                      <button className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 transition hover:text-slate-700"
-                        onClick={() => searchNotes('')} aria-label="清除搜索">
+                      <button type="button" className="search-clear" onClick={() => searchNotes('')} aria-label="清除搜索">
                         <Icon name="close" className="h-3.5 w-3.5" />
                       </button>
                     )}
-                  </div>
+                  </label>
                   <div className="flex flex-wrap items-center gap-2">
                     <button className="btn h-10 py-0 text-xs" disabled={!unreadNotes}
                       title="把当前搜索范围内全部留言标记为已读"

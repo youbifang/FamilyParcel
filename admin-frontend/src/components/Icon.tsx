@@ -1,4 +1,4 @@
-type Props = { name: 'box' | 'refresh' | 'logout' | 'settings' | 'check' | 'undo' | 'link' | 'key' | 'close' | 'info' | 'arrow' | 'layers' | 'users' | 'user'; className?: string }
+type Props = { name: 'box' | 'refresh' | 'logout' | 'settings' | 'check' | 'undo' | 'link' | 'key' | 'close' | 'info' | 'arrow' | 'layers' | 'users' | 'user' | 'search'; className?: string }
 
 const paths: Record<Props['name'], React.ReactNode> = {
   box: <><path d="M3 7.5 12 3l9 4.5v9L12 21l-9-4.5z" /><path d="m3 7.5 9 4.5 9-4.5M12 12v9" /></>,
@@ -15,6 +15,7 @@ const paths: Record<Props['name'], React.ReactNode> = {
   layers: <><path d="m12 3 9 5-9 5-9-5 9-5z" /><path d="m3 12 9 5 9-5M3 16l9 5 9-5" /></>,
   users: <><circle cx="9" cy="8" r="3.2" /><path d="M2.8 20a6.2 6.2 0 0 1 12.4 0" /><path d="M16.5 5.3a3.2 3.2 0 0 1 0 6.1M18 14.5a6.2 6.2 0 0 1 3.2 5.5" /></>,
   user: <><circle cx="12" cy="8" r="3.5" /><path d="M5 20a7 7 0 0 1 14 0" /></>,
+  search: <><circle cx="11" cy="11" r="6.5" /><path d="m16 16 4.5 4.5" /></>,
 }
 
 export default function Icon({ name, className = 'h-4 w-4' }: Props) {

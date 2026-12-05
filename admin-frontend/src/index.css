@@ -63,6 +63,20 @@ button:disabled { cursor: not-allowed; opacity: .55; }
   .input {
     @apply w-full rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-sm text-slate-900 outline-none transition placeholder:text-slate-400 focus:border-blue-500 focus:ring-4 focus:ring-blue-500/10;
   }
+  /* 统一搜索栏：浅灰底、无硬边框，融入白色卡片；聚焦时白底高亮。
+     内部 input 用透明底，字号交给全局 16px 规则兜底，避免 iOS 聚焦自动放大。 */
+  .search-field {
+    @apply flex min-w-0 items-center gap-2 rounded-xl border border-transparent bg-slate-100/80 px-3 py-2 text-slate-700 transition;
+    min-height: 44px;
+  }
+  .search-field:focus-within {
+    @apply border-blue-400 bg-white shadow-sm ring-4 ring-blue-500/10;
+  }
+  .search-field input {
+    @apply min-w-0 flex-1 border-0 bg-transparent p-0 text-slate-800 outline-none placeholder:text-slate-400;
+  }
+  .search-field input:focus { @apply outline-none ring-0; }
+  .search-field .search-clear { @apply shrink-0 text-slate-400 transition hover:text-slate-700; }
   .label {
     @apply mb-1.5 block text-xs font-medium text-slate-500;
   }

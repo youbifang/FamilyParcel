@@ -834,8 +834,10 @@ export default function App() {
               <div className="card p-5">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <h2 className="text-base font-semibold">成员列表</h2>
-                  <input className="input max-w-[220px] py-1.5 text-xs" value={userSearch}
-                    onChange={e => setUserSearch(e.target.value)} placeholder="搜索用户名 / 账号 id" />
+                  <label className="search-field max-w-[240px]">
+                    <Icon name="search" className="h-4 w-4 shrink-0 text-slate-400" />
+                    <input value={userSearch} onChange={e => setUserSearch(e.target.value)} placeholder="搜索用户名 / id" />
+                  </label>
                 </div>
                 <div className="mt-4 space-y-2">
                   {pagedUsers.map(u => (
@@ -901,9 +903,10 @@ export default function App() {
                 <span className="badge bg-slate-100 text-slate-500">后台可查</span>
               </div>
               <div className="mt-4 flex flex-wrap gap-2">
-                <input className="input min-w-[240px] flex-1 py-1.5 text-xs" value={noteSearch}
-                  onChange={e => searchAdminNotes(e.target.value)}
-                  placeholder="搜索留言内容 / 发送人 / 接收人 / 分组" />
+                <label className="search-field min-w-[240px] flex-1">
+                  <Icon name="search" className="h-4 w-4 shrink-0 text-slate-400" />
+                  <input value={noteSearch} onChange={e => searchAdminNotes(e.target.value)} placeholder="搜索留言 / 发送人 / 分组" />
+                </label>
                 <GroupSwitcher groups={groups} value={settings.admin_view_groups || ''}
                   saving={viewSaving} onChange={id => void chooseAdminView(id)} />
               </div>
@@ -939,8 +942,10 @@ export default function App() {
               <div className="card p-5">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <h2 className="text-base font-semibold">抓取器账号</h2>
-                  <input className="input max-w-[220px] py-1.5 text-xs" value={accountSearch}
-                    onChange={e => setAccountSearch(e.target.value)} placeholder="搜索用户名 / 账号名 / id" />
+                  <label className="search-field max-w-[240px]">
+                    <Icon name="search" className="h-4 w-4 shrink-0 text-slate-400" />
+                    <input value={accountSearch} onChange={e => setAccountSearch(e.target.value)} placeholder="搜索账号 / id" />
+                  </label>
                 </div>
                 <div className="mt-4 space-y-2">
                   {pagedAccounts.map(a => (
