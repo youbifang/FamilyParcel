@@ -120,7 +120,14 @@ LOGIN_COOKIES = {
     # 这些 hash 名会随风控策略变化、不能写死，所以京东主要靠「页面已跳到首页」兜底
     # （见 LOGGED_IN_URL_PARTS / login_redirect_ok）。这里保留 pt_key+pt_pin 兼容老会话，
     # 并额外接受 JSESSIONID + __jda（新版扫码落地首页的稳定组合）。
-    "jd": [["pt_key", "pt_pin"], ["JSESSIONID", "__jda"]],
+    # 保活要点：这里必须放「能写进 storage_state、重启后还在」的 cookie 组合。
+    # JSESSIONID / pin 是 session cookie，关掉浏览器就没了 —— 只靠它会在每轮新建
+    # context 时误判「未登录」，进而连页面都不打开、短效 token 拿不到续期。
+    # 3AB9D23F7A4B3C9B / 3AB9D23F7A4B3CSS 是 2026-12 新版扫码下发的长期风控
+    # cookie（线上实测到期 2027-11-30），配合 __jda 设备指纹才是稳定的登录标识。
+    "jd": [["pt_key", "pt_pin"], ["JSESSIONID", "__jda"],
+           ["3AB9D23F7A4B3C9B", "__jda"], ["3AB9D23F7A4B3CSS", "__jda"],
+           ["pin", "__jda"]],
     # 社交电商暂不启用，配置保留在注释里，恢复时解开即可。
     # "kuaishou": [["userId", "kuaishou.server.web_st"],
     #              ["kuaishou.server.web_st"], ["passToken", "userId"]],
@@ -865,6 +872,70 @@ class JdScraper(Scraper):
     platform = "jd"
     display = "京东"
 
+    # 京东短效 token：这些是「访问页面后服务端 Set-Cookie 续期」的凭证，
+    # 有效期通常几小时到一天（线上实测 sdtoken / mba_sid / __jdb 当天到期）。
+    # 只要每轮采集真的打开一次京东业务页，服务端就会把它们往后顺延。
+    VOLATILE_COOKIES = ("sdtoken", "mba_sid", "__jdb", "lstoken", "wxa_level")
+
+    @staticmethod
+    def volatile_token_ttl(ctx: BrowserContext) -> tuple[int, str]:
+        """返回最短命的短效 token（剩余秒数, 名字）；无 session 到期 cookie 时返回大数。
+
+        用于保活观测：续期成功 → ttl 明显变大；一直很小说明访问没触发续期。
+        """
+        now = time.time()
+        best_sec = 10 ** 9
+        best_name = ""
+        try:
+            cookies = ctx.cookies()
+        except Exception:
+            return best_sec, best_name
+        for c in cookies:
+            if c.get("name") not in JdScraper.VOLATILE_COOKIES:
+                continue
+            exp = c.get("expires", -1)
+            if not exp or exp <= 0:  # session cookie：不受到期时间约束
+                continue
+            left = int(exp - now)
+            if left < best_sec:
+                best_sec, best_name = left, c.get("name", "")
+        return best_sec, best_name
+
+    def keep_alive(self, ctx: BrowserContext) -> tuple[bool, int, str]:
+        """京东保活：轻量访问一次首页，触发服务端 Set-Cookie 续期短效 token。
+
+        与 scrape 分开，是因为「保活」只需打开页面，不需要抓订单列表，
+        更轻、更快，可以比采集更频繁地跑（独立心跳）。返回：
+          (页面是否仍处登录态, 续期后最短 token 剩余秒数, token 名)
+        不写 state：由调用方决定是否 save_state，避免把失效态误写回。
+        """
+        before, before_name = self.volatile_token_ttl(ctx)
+        page = ctx.new_page()
+        ok = False
+        try:
+            page.goto("https://home.jd.com/", wait_until="domcontentloaded",
+                      timeout=60_000)
+            page.wait_for_timeout(2500)
+            try:
+                text = page.inner_text("body") or ""
+            except Exception:
+                text = ""
+            # 匿名访问京东首页也会 200，必须看页面里有没有「请登录」
+            ok = "请登录" not in text or "我的订单" in text
+        except Exception:
+            ok = False
+        finally:
+            try:
+                page.close()
+            except Exception:
+                pass
+        after, after_name = self.volatile_token_ttl(ctx)
+        diag = getattr(self, "_log_diag", None)
+        if diag:
+            diag(f"[jd-keepalive] {self.account} 登录态={ok} "
+                 f"短效token {before_name}={before}s → {after_name}={after}s")
+        return ok, after, after_name
+
     def login_confirmed(self, ctx: BrowserContext) -> bool:
         """京东真校验：打开订单页看是否真的登录，不只看 cookie 名。
 
@@ -898,10 +969,14 @@ class JdScraper(Scraper):
                 pass
 
     def scrape(self, ctx: BrowserContext) -> ScrapeResult:
-        """京东：打开订单页，监听 orderList 响应，按原项目规则解析。"""
-        if not self.is_logged_in(ctx):
-            return ScrapeResult(self.platform, False, [], "", ENTRY_URLS[self.platform])
+        """京东：打开订单页，监听 orderList 响应，按原项目规则解析。
 
+        保活要点（2026-12-05）：不再用 is_logged_in 的 cookie 名硬判定提前 return。
+        京东新版登录态的 JSESSIONID/pin 是 session cookie、不落 storage_state，
+        每轮新建 context 都会判定「未登录」→ 连页面都不打开 → 短效 token 无法续期。
+        改为「总是打开订单页」：服务端会顺带 Set-Cookie 续期短效 token，
+        再按页面内容（登录/订单字样）判定登录态。这样保活和抓取合二为一。
+        """
         page = ctx.new_page()
         captured: list[str] = []
 
@@ -926,8 +1001,25 @@ class JdScraper(Scraper):
         except Exception:
             pass
 
+        # 页面级登录判定：cookie 名不可靠，页面内容才是事实。
+        try:
+            url = (page.url or "").lower()
+            body = page.inner_text("body") if page else ""
+        except Exception:
+            url, body = "", ""
+        if any(bad in url for bad in ("passport.", "login", "signin")):
+            self.dump(page, body)
+            return ScrapeResult(self.platform, False, [], "", page.url,
+                                note="登录页，登录态已失效")
+        if "请登录" in body and "我的订单" not in body:
+            self.dump(page, body)
+            return ScrapeResult(self.platform, False, [], "", page.url,
+                                note="页面显示请登录，登录态已失效")
+
         if not captured:
-            self.dump(page, page.inner_text("body") if page else "")
+            self.dump(page, body)
+            # 走到了订单页、也没跳登录页：即便没抓到列表也算登录态有效
+            # （这样 run_once 会 save_state，把刚续期的 cookie 写回去）。
             return ScrapeResult(self.platform, True, [], "", page.url)
 
         from jd_api import parse_order_list

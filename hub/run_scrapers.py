@@ -41,6 +41,9 @@ DEFAULTS = {
     # 快手 / 抖音 / 得物暂不启用：抓取器与解析器代码保留，成熟后再放开。
     "platforms": ["pdd", "taobao", "jd"],
     "interval_min": 30,
+    # 京东登录态保活心跳间隔（分钟）：短效 token 几小时就过期，靠轻量访问
+    # 首页触发 Set-Cookie 续期。独立于抓取轮次，防止抓取失败时错过续期。
+    "jd_keepalive_min": 5,
     "dry_run": True,
     "hub": {"url": "http://127.0.0.1:8790", "token": ""},
     "qq": {"url": "http://127.0.0.1:8787/notify", "token": "", "target": "group"},
@@ -1404,6 +1407,63 @@ def ask_login(cfg: dict, key: str, account_label: str, platform_display: str,
 
 
 # ---------------------------------------------------------------- 主循环
+# ---------------------------------------------------------------- 京东登录态保活
+# 京东短效 token（sdtoken/mba_sid/__jdb）有效期只有几小时到一天，靠「访问页面时
+# 服务端 Set-Cookie」滚动续期。2026-12-05 排查发现：新版扫码不下发 pt_key/pt_pin，
+# 登录判定依赖的 JSESSIONID 又是 session cookie 不落盘，导致每轮误判未登录、
+# 连页面都不打开 → token 彻底过期要重新扫码。
+# 保活策略：每 keepalive_min 分钟轻量访问一次京东首页（不抓订单），把续期后的
+# cookie 写回 state。节流阈值防止和正常抓取轮次重复开浏览器。
+KEEPALIVE_LAST: dict[str, float] = {}
+
+
+def jd_keepalive_once(cfg: dict) -> None:
+    """京东保活心跳：对已绑定京东的账号访问首页触发 Set-Cookie 续期并回写 state。
+
+    独立于此轮抓取，用一个短间隔在主循环里穿插调用。只处理「state 文件存在」
+    的账号（已绑定），未绑定的跳过。失败只记日志、不误写 state、不发过期通知
+    （真正的失效判定仍交给 run_once 的订单页真校验）。
+    """
+    if "jd" not in cfg.get("platforms", []):
+        return
+    cls = SCRAPERS.get("jd")
+    if not cls:
+        return
+    state_dir = Path(cfg["state_dir"])
+    dump_dir = Path(cfg["dump_dir"])
+    keep_min = max(3, int(cfg.get("jd_keepalive_min", 5)))
+    for account in cfg["accounts"]:
+        aid = account["id"]
+        key = f"{aid}_jd"
+        s = cls(aid, state_dir, dump_dir)
+        if not s.state_file.exists():
+            continue  # 未绑定
+        if time.time() - KEEPALIVE_LAST.get(key, 0) < keep_min * 60:
+            continue  # 节流：距上次保活不足间隔
+        try:
+            with sync_playwright() as pw:
+                ctx = s.open_context(pw)
+                try:
+                    ok, ttl, name = s.keep_alive(ctx)
+                    if ok:
+                        # 只在页面确认仍登录时回写，避免把失效态写回 state
+                        s.save_state(ctx)
+                        KEEPALIVE_LAST[key] = time.time()
+                        log(f"[jd-keepalive] {key} 续期成功，"
+                            f"短效token {name} 剩余 {ttl // 60} 分钟")
+                    else:
+                        # 页面显示请登录：本轮抓取会做真校验并通知，这里不重复处理
+                        log(f"[jd-keepalive] {key} 页面显示未登录，"
+                            f"等待本轮抓取真校验")
+                finally:
+                    try:
+                        ctx._own_browser.close()
+                    except Exception:
+                        pass
+        except Exception as exc:
+            log(f"[jd-keepalive] {key} 异常：{type(exc).__name__}: {exc}")
+
+
 def run_once(cfg: dict) -> None:
     state_dir = Path(cfg["state_dir"])
     dump_dir = Path(cfg["dump_dir"])
@@ -1527,7 +1587,16 @@ def main() -> int:
             return 0
         wait = max(60, int(cfg["interval_min"] * 60 - (time.time() - t0)))
         log(f"本轮结束，{wait}s 后再跑")
-        time.sleep(wait)
+        # 京东保活：把长休眠切成 60s 小段，每段穿插一次保活心跳检查
+        # （函数内部有 keep_min 节流，不会每次都开浏览器）。这样即使抓取
+        # 间隔 15 分钟，京东短效 token 也能每 5 分钟续一次，不再快速过期。
+        deadline = time.time() + wait
+        while time.time() < deadline:
+            try:
+                jd_keepalive_once(cfg)
+            except Exception as exc:
+                log(f"[jd-keepalive] 心跳异常：{exc}")
+            time.sleep(min(60, max(0, deadline - time.time())))
 
 
 if __name__ == "__main__":

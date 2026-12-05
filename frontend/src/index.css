@@ -191,6 +191,15 @@ button:disabled { cursor: not-allowed; opacity: .5; }
   .stat-card { border-radius: 13px; }
 }
 
+/* 手机端隐藏滚动条但保留滚动：原生滚动条在窄屏上很占视觉、像网页不像 App。
+   只隐藏「条」，不动 overflow，触摸滑动 / 惯性滚动完全不受影响。
+   -webkit-scrollbar 在桌面保留（宽的 7px 那条），移动端用媒体查询覆盖为 0。 */
+@media (max-width: 640px) {
+  html, body, #root { scrollbar-width: none; -ms-overflow-style: none; }
+  html::-webkit-scrollbar, body::-webkit-scrollbar, #root::-webkit-scrollbar,
+  *::-webkit-scrollbar { display: none; width: 0; height: 0; }
+}
+
 /* slider-captcha-js 外观对齐 FamilyParcel 前台风格 */
 .fp-slider { display: flex; justify-content: center; }
 .fp-slider .slider-captcha-stage {
@@ -232,3 +241,14 @@ button:disabled { cursor: not-allowed; opacity: .5; }
   color: #e11d48 !important;
   border-color: #fecdd3 !important;
 }
+
+/* ===== PWA 视口固定：像原生 App 一样不放大、不缩小 =====
+   - viewport 已声明 maximum-scale=1 / user-scalable=no：
+     Android Chrome 与 PWA 全屏模式（standalone）下会完全禁用双指/双击缩放。
+   - iOS Safari 会忽略 user-scalable=no，但它「聚焦输入框自动放大」的触发条件是
+     输入框字号小于 16px。强制所有输入控件字号 >= 16px，从根源杜绝放大后缩不回去。
+   - touch-action: manipulation 禁用双击缩放，同时保留正常滚动。 */
+html { touch-action: manipulation; }
+input, textarea, select { font-size: 16px !important; }
+/* 紧凑输入框（text-xs / py-1.5）用行高与内边距补偿，字号仍保持 16px */
+.input.text-xs, .input.py-1\.5 { line-height: 20px !important; }
