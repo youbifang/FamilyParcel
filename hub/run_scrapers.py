@@ -753,6 +753,14 @@ def import_cookie_state(cfg: dict, account: str, platform: str,
                               timeout=60_000)
                     page.wait_for_timeout(3000)
                     verified = s.is_logged_in(ctx)
+                    # 京东只看 cookie 名不够（匿名访问也会下发 __jda/pin），
+                    # 必须打开订单页确认真的登录，否则会把「粘贴了假/过期 cookie」
+                    # 也报成导入成功，用户要等到下一轮采集才知道是假的。
+                    if verified and platform == "jd":
+                        try:
+                            verified = s.login_confirmed(ctx)
+                        except Exception:
+                            pass
                     set_status(cfg, key, verified,
                                "" if verified else "Cookie 已保存但未生效，可能已过期")
                 finally:
@@ -763,6 +771,11 @@ def import_cookie_state(cfg: dict, account: str, platform: str,
         except Exception as exc:
             verified = None
             log(f"{key} Cookie 校验失败：{type(exc).__name__}: {exc}")
+
+    # 刚绑定的账号必须尽快跑一次真实抓取验证，不能被京东降频逻辑挡住：
+    # 清掉上次抓取时间戳，让下一轮立即抓取（否则用户要等 2 小时才知道能不能用）。
+    if platform == "jd":
+        JD_LAST_RUN.pop(key, None)
 
     # 导入成功等价于恢复登录：清掉后端「当日已提醒」标记，下次过期还能再提醒。
     report_login_expired(cfg, account, platform,
