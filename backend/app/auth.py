@@ -25,6 +25,7 @@ from pathlib import Path
 
 from . import db as db_mod
 from . import server_port as port_mod
+from .fuzzy import fuzzy_match
 from .notify import CHANNEL_IDS, CHANNEL_LABELS
 
 PBKDF2_ROUNDS = 180_000
@@ -969,7 +970,7 @@ class Auth:
         hidden_ids = {int(r["note_id"]) for r in self.db.execute(
             "SELECT note_id FROM note_hides WHERE user_id=?", (uid,))}
         viewer = self.user(uid)
-        needle = (q or "").strip().lower()
+        needle = (q or "").strip()
         rows: list[dict] = []
         for r in self._note_rows(gid):
             # 只看自己能收到的留言；管理员可看全部组，但发给指定人的仍按收件人过滤。
@@ -978,9 +979,8 @@ class Auth:
             if viewer["role"] != "admin" and not self.is_member(uid, r["group_id"]):
                 continue
             if needle:
-                haystack = " ".join(str(r[k] or "") for k in
-                                    ("text", "from_name", "to_name", "group_name")).lower()
-                if needle not in haystack:
+                if not fuzzy_match(q, *(r[k] for k in
+                                        ("text", "from_name", "to_name", "group_name"))):
                     continue
             legacy = uid in [x.strip() for x in (r["read_by"] or "").split(",") if x.strip()]
             rows.append({
@@ -1058,7 +1058,7 @@ class Auth:
     def admin_notes(self, gid: str | None = None, q: str = "",
                     limit: int = 100, offset: int = 0) -> dict:
         """管理员查询全部留言（含被成员清除显示的），带搜索与分页。"""
-        needle = (q or "").strip().lower()
+        needle = (q or "").strip()
         rows = self._note_rows(gid)
         read_by: dict[int, list[str]] = {}
         for r in self.db.execute(
@@ -1073,9 +1073,8 @@ class Auth:
         notes: list[dict] = []
         for r in rows:
             if needle:
-                haystack = " ".join(str(r[k] or "") for k in
-                                    ("text", "from_name", "to_name", "group_name")).lower()
-                if needle not in haystack:
+                if not fuzzy_match(q, *(r[k] for k in
+                                        ("text", "from_name", "to_name", "group_name"))):
                     continue
             note_id = int(r["id"])
             notes.append({

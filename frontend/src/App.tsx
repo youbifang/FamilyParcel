@@ -4,6 +4,7 @@ import Icon from './components/Icon'
 import PlatformMark from './components/PlatformMark'
 import { LoginVerification } from './components/LoginVerification'
 import { ADMIN_URL, API_BASE, api, fmtTime, platformName, post } from './lib/api'
+import { fuzzyMatch } from './fuzzy'
 import type {
   GroupMember, Invite, JoinRequest, JoinRequests, Me, Note, NotifyPrefs, Parcel,
   BindAccount, User, UserGroup, Version,
@@ -73,11 +74,10 @@ const notifyChannels: { id: NotifyChannel; label: string; hint: string; placehol
 ]
 
 function packageMatches(p: Parcel, query: string) {
-  const q = query.trim().toLowerCase()
-  if (!q) return true
-  return [p.pickup_code, p.status, statusLabel[p.status || ''], p.goods,
-    p.platform, platformName(p.platform), p.tracking, p.courier, p.location, p.station, p.owner]
-    .some(v => String(v || '').toLowerCase().includes(q))
+  return fuzzyMatch(query,
+    p.pickup_code, p.pickup_code_manual, p.status, statusLabel[p.status || ''], p.goods,
+    p.platform, platformName(p.platform), p.tracking, p.courier, p.location, p.station,
+    p.owner, p.group_id, p.freshness)
 }
 
 function Pager({ page, total, onChange, pageSize = PAGE_SIZE }: {
@@ -1765,7 +1765,7 @@ export default function App() {
             <label className="search-field min-w-[220px] flex-1">
               <Icon name="search" className="h-4 w-4 shrink-0 text-slate-400" />
               <input value={packageSearch} onChange={e => setPackageSearch(e.target.value)}
-                placeholder="搜索取件码 / 存放点 / 商品" />
+                placeholder="模糊搜索：取件码 / 存放点 / 商品" />
               {packageSearch && (
                 <button type="button" className="search-clear" onClick={() => setPackageSearch('')} aria-label="清除搜索">
                   <Icon name="close" className="h-3.5 w-3.5" />
@@ -1952,7 +1952,7 @@ export default function App() {
                   <label className="search-field min-w-[220px] flex-1">
                     <Icon name="search" className="h-4 w-4 shrink-0 text-slate-400" />
                     <input value={noteQuery} onChange={e => searchNotes(e.target.value)}
-                      placeholder="搜索留言 / 发送人 / 分组" />
+                      placeholder="模糊搜索：留言 / 发送人 / 分组" />
                     {noteQuery && (
                       <button type="button" className="search-clear" onClick={() => searchNotes('')} aria-label="清除搜索">
                         <Icon name="close" className="h-3.5 w-3.5" />

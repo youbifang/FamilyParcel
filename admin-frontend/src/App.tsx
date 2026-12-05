@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import Icon from './components/Icon'
 import { LoginVerification } from './components/LoginVerification'
 import { api, fmtTime, post, FRONTEND_URL } from './lib/api'
+import { fuzzyMatch } from './fuzzy'
 
 type Tab = 'overview' | 'groups' | 'users' | 'notes' | 'accounts' | 'logs'
 type Group = { id: string; name: string; leader_id?: string; leader_can_invite?: boolean; member_count?: number }
@@ -135,7 +136,10 @@ function AdminAvatar({ uid, name, color, size = 'sm' }: {
     onError={() => setFailed(true)} className={`shrink-0 object-cover ${box}`} />
 }
 
-type AccountState = { id: string; label: string; disabled: boolean }
+type AccountState = {
+  id: string; label: string; disabled: boolean
+  nickname?: string; phone?: string; group_names?: string[]
+}
 type Device = { device: string; label: string; last_seen: string; arrived: number; total: number; disabled: boolean }
 type AdminNote = {
   id: number; group_id: string; group_name?: string; from: string; from_id?: string | null
@@ -528,17 +532,11 @@ export default function App() {
     )
   }
 
-  const userFiltered = users.filter(u => {
-    const q = userSearch.trim().toLowerCase()
-    if (!q) return true
-    return [u.id, u.username, roleName(u.role), ...(u.groups || [u.group_id])]
-      .some(v => String(v || '').toLowerCase().includes(q))
-  })
+  const userFiltered = users.filter(u =>
+    fuzzyMatch(userSearch, u.id, u.username, roleName(u.role), ...(u.groups || [u.group_id])))
   const accountFiltered = accounts.filter(a => {
-    const q = accountSearch.trim().toLowerCase()
-    if (!q) return true
     const username = users.find(u => u.id === a.id)?.username || ''
-    return [a.id, a.label, username].some(v => String(v || '').toLowerCase().includes(q))
+    return fuzzyMatch(accountSearch, a.id, a.label, username, a.nickname, a.phone, ...(a.group_names || []))
   })
   const userPageSafe = Math.min(userPage, Math.max(1, Math.ceil(userFiltered.length / ADMIN_PAGE_SIZE)))
   const accountPageSafe = Math.min(accountPage, Math.max(1, Math.ceil(accountFiltered.length / ADMIN_PAGE_SIZE)))
@@ -836,7 +834,7 @@ export default function App() {
                   <h2 className="text-base font-semibold">成员列表</h2>
                   <label className="search-field max-w-[240px]">
                     <Icon name="search" className="h-4 w-4 shrink-0 text-slate-400" />
-                    <input value={userSearch} onChange={e => setUserSearch(e.target.value)} placeholder="搜索用户名 / id" />
+                    <input value={userSearch} onChange={e => setUserSearch(e.target.value)} placeholder="模糊搜索：用户名 / id" />
                   </label>
                 </div>
                 <div className="mt-4 space-y-2">
@@ -905,7 +903,7 @@ export default function App() {
               <div className="mt-4 flex flex-wrap gap-2">
                 <label className="search-field min-w-[240px] flex-1">
                   <Icon name="search" className="h-4 w-4 shrink-0 text-slate-400" />
-                  <input value={noteSearch} onChange={e => searchAdminNotes(e.target.value)} placeholder="搜索留言 / 发送人 / 分组" />
+                  <input value={noteSearch} onChange={e => searchAdminNotes(e.target.value)} placeholder="模糊搜索：留言 / 发送人 / 分组" />
                 </label>
                 <GroupSwitcher groups={groups} value={settings.admin_view_groups || ''}
                   saving={viewSaving} onChange={id => void chooseAdminView(id)} />
@@ -944,7 +942,7 @@ export default function App() {
                   <h2 className="text-base font-semibold">抓取器账号</h2>
                   <label className="search-field max-w-[240px]">
                     <Icon name="search" className="h-4 w-4 shrink-0 text-slate-400" />
-                    <input value={accountSearch} onChange={e => setAccountSearch(e.target.value)} placeholder="搜索账号 / id" />
+                    <input value={accountSearch} onChange={e => setAccountSearch(e.target.value)} placeholder="模糊搜索：账号 / id" />
                   </label>
                 </div>
                 <div className="mt-4 space-y-2">
