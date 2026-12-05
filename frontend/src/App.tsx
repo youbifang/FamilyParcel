@@ -2321,6 +2321,11 @@ export default function App() {
         <Modal title={`${qr.account} · ${platformName(qr.platform)}`} subtitle="扫码绑定"
           onClose={() => { setQr(null); setAssistOpen(false); scanRef.current++ }}>
           {qr.secure && <p className="rounded-xl bg-amber-50 px-3 py-2 text-xs text-amber-800">{qr.assist && !qr.url ? '这个平台没有可用的二维码，请用「人工协助验证」在画面里自己登录，或改用 Cookie 导入。' : '跳到了安全验证页。可以打开「人工协助」在画面里自己完成验证，或改用 Cookie 导入。'}</p>}
+          {qr.platform === 'jd' && (
+            <p className="mt-2 rounded-xl bg-amber-50 px-3 py-2 text-[11px] leading-relaxed text-amber-800">
+              京东扫码绑定失败率较高，建议改用 Cookie 登录：用手机浏览器打开 m.jd.com 登录账号后复制 Cookie，再点下方「Cookie 导入」粘贴即可。
+            </p>
+          )}
           {qr.url ? (
             <div className="flex flex-wrap items-center gap-5">
               <img src={qr.url} alt="登录二维码" className="h-44 w-44 rounded-2xl border border-slate-200 bg-white p-1.5" />
@@ -2484,7 +2489,9 @@ export default function App() {
                     <PlatformMark platform={a.platform} size={34} />
                     <div className="min-w-0 flex-1">
                       <p className="text-sm font-medium text-slate-800">{platformName(a.platform)}</p>
-                      <p className="mt-0.5 truncate text-[11px] text-slate-400">扫码遇安全验证时，可改用 Cookie 导入</p>
+                      <p className="mt-0.5 truncate text-[11px] text-slate-400">
+                        {a.platform === 'jd' ? '京东扫码失败率较高，建议用 Cookie 导入' : '扫码遇安全验证时，可改用 Cookie 导入'}
+                      </p>
                     </div>
                     <button className="btn py-1.5 text-xs" onClick={() => { setBindPickerFor(''); void startBind(a.account, a.platform) }}>
                       <Icon name="link" className="h-3.5 w-3.5" />扫码绑定

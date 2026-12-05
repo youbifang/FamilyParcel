@@ -75,6 +75,9 @@ button:disabled { cursor: not-allowed; opacity: .55; }
   .search-field input {
     @apply min-w-0 flex-1 border-0 bg-transparent p-0 text-slate-800 outline-none placeholder:text-slate-400;
   }
+  /* 占位符单独用小字，和周围 11~12px 的按钮文案协调；
+     输入内容仍保持 16px，避免 iOS Safari 聚焦输入框时自动放大。 */
+  .search-field input::placeholder { font-size: 14px; }
   .search-field input:focus { @apply outline-none ring-0; }
   .search-field .search-clear { @apply shrink-0 text-slate-400 transition hover:text-slate-700; }
   .label {
