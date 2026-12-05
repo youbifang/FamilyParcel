@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import json
 import os
+import random
 import re
 import time
 from dataclasses import dataclass
@@ -915,7 +916,14 @@ class JdScraper(Scraper):
         try:
             page.goto("https://home.jd.com/", wait_until="domcontentloaded",
                       timeout=60_000)
-            page.wait_for_timeout(2500)
+            # 拟人化：秒开秒关是最明显的机器特征。停留 4-9 秒并轻微滚动，
+            # 让页面产生正常的浏览行为，降低被风控标记的概率。
+            page.wait_for_timeout(random.randint(4000, 9000))
+            try:
+                page.mouse.wheel(0, random.randint(300, 900))
+                page.wait_for_timeout(random.randint(600, 1600))
+            except Exception:
+                pass
             try:
                 text = page.inner_text("body") or ""
             except Exception:

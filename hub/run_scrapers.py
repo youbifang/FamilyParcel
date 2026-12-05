@@ -20,6 +20,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import random
 import re
 import threading
 import time
@@ -41,9 +42,18 @@ DEFAULTS = {
     # 快手 / 抖音 / 得物暂不启用：抓取器与解析器代码保留，成熟后再放开。
     "platforms": ["pdd", "taobao", "jd"],
     "interval_min": 30,
-    # 京东登录态保活心跳间隔（分钟）：短效 token 几小时就过期，靠轻量访问
-    # 首页触发 Set-Cookie 续期。独立于抓取轮次，防止抓取失败时错过续期。
-    "jd_keepalive_min": 5,
+    # 京东单独降频（分钟）。京东风控对自动化访问极敏感：实测「每 15 分钟采集
+    # + 每 5 分钟保活」= 每天约 400 次访问，账号绑定不到 19 小时 pt_key 就被
+    # 强制吊销（正常应 7-30 天）。这里给京东单独设更长的最小间隔，淘宝/拼多多
+    # 仍按 interval_min。0 或负数表示不限制。
+    "jd_interval_min": 120,
+    # 京东独立保活心跳（分钟）：0 = 关闭（默认）。京东每轮采集本身就会打开业务页
+    # 触发 Set-Cookie 续期，独立心跳只在「采集长期失败」时才有意义；默认关闭，
+    # 避免额外访问叠加风控。需要时再调成 240 之类的大值。
+    "jd_keepalive_min": 0,
+    # 访问间隔随机抖动比例（0.2 = ±20%）。固定节奏是最容易被识别的机器特征，
+    # 抖动后每次实际间隔在 [base*(1-r), base*(1+r)] 内随机。
+    "jd_jitter": 0.2,
     "dry_run": True,
     "hub": {"url": "http://127.0.0.1:8790", "token": ""},
     "qq": {"url": "http://127.0.0.1:8787/notify", "token": "", "target": "group"},
@@ -102,6 +112,33 @@ def set_status(cfg: dict, key: str, ok: bool, note: str = "") -> None:
         tmp.replace(f)
     except Exception:
         pass
+def bind_age_hours(cfg: dict, key: str) -> float | None:
+    """返回该账号×平台「距绑定过去了多少小时」；没有记录时返回 None。
+
+    用于识别风控吊销：京东 pt_key 正常能活 7-30 天，若绑定后一两天内就失效，
+    基本可以确定是自动化访问触发风控被强制吊销，而不是自然过期。
+    """
+    d = Path(cfg.get("state_dir") or (HERE / "state"))
+    f = d / "bind_times.json"
+    try:
+        st = json.loads(f.read_text(encoding="utf-8")) if f.exists() else {}
+        raw = st.get(key)
+        if not raw:
+            return None
+        ts = time.mktime(time.strptime(raw, "%Y-%m-%d %H:%M"))
+        return max(0.0, (time.time() - ts) / 3600.0)
+    except Exception:
+        return None
+
+
+def risk_control_suspect(cfg: dict, key: str, platform: str) -> bool:
+    """绑定后 48 小时内就失效，判定为疑似风控吊销（仅京东这类有长效凭证的平台）。"""
+    if platform != "jd":
+        return False
+    age = bind_age_hours(cfg, key)
+    return age is not None and age < 48
+
+
 # 秒：任务等待超过这个时长后再点「绑定」，视为二维码已过期，换一个新 worker 重新出码。
 QR_REFRESH_AFTER = 150
 _recent_notice: dict[str, float] = {}
@@ -1415,6 +1452,8 @@ def ask_login(cfg: dict, key: str, account_label: str, platform_display: str,
 # 保活策略：每 keepalive_min 分钟轻量访问一次京东首页（不抓订单），把续期后的
 # cookie 写回 state。节流阈值防止和正常抓取轮次重复开浏览器。
 KEEPALIVE_LAST: dict[str, float] = {}
+# 京东上次实际抓取时间（每账号），用于 jd_interval_min 独立降频。
+JD_LAST_RUN: dict[str, float] = {}
 
 
 def jd_keepalive_once(cfg: dict) -> None:
@@ -1431,7 +1470,12 @@ def jd_keepalive_once(cfg: dict) -> None:
         return
     state_dir = Path(cfg["state_dir"])
     dump_dir = Path(cfg["dump_dir"])
-    keep_min = max(3, int(cfg.get("jd_keepalive_min", 5)))
+    # 0 = 关闭（默认）。独立心跳是额外访问，会叠加京东风控；
+    # 采集本身已能续期，只有采集长期失败时才需要它。
+    keep_raw = int(cfg.get("jd_keepalive_min", 0) or 0)
+    if keep_raw <= 0:
+        return
+    keep_min = max(30, keep_raw)
     for account in cfg["accounts"]:
         aid = account["id"]
         key = f"{aid}_jd"
@@ -1472,6 +1516,11 @@ def run_once(cfg: dict) -> None:
     # 几个平台串行下来一轮远超抓取间隔，反而把已跑通的平台饿死。
     # 这类平台一律交给 Web 端「绑定」按钮处理，定时任务里只留日志。
     wait_on_login = bool(cfg.get("wait_on_login", False))
+    # 京东独立节流：京东风控对自动化访问敏感，高频会把 pt_key 直接吊销。
+    # 用 jd_interval_min（默认 120 分钟）限制同一账号的京东抓取最小间隔，
+    # 并叠加 ±jd_jitter 随机抖动，避免固定节奏被识别。
+    jd_gap = max(0, int(cfg.get("jd_interval_min", 120) or 0)) * 60
+    jitter = min(0.5, max(0.0, float(cfg.get("jd_jitter", 0.2) or 0)))
     with sync_playwright() as pw:
         for account in cfg["accounts"]:
             aid, label = account["id"], account.get("label", account["id"])
@@ -1481,6 +1530,13 @@ def run_once(cfg: dict) -> None:
                     continue
                 s = cls(aid, state_dir, dump_dir)
                 key = f"{aid}_{pname}"
+                if pname == "jd" and jd_gap > 0:
+                    last = JD_LAST_RUN.get(key, 0)
+                    effective = jd_gap * (1 + random.uniform(-jitter, jitter))
+                    if last and time.time() - last < effective:
+                        log(f"{key} 距上次京东抓取不足 "
+                            f"{int(effective // 60)}min，本轮跳过（降频防风控）")
+                        continue
                 ctx = None
                 try:
                     ever_bound = s.state_file.exists()
@@ -1497,6 +1553,14 @@ def run_once(cfg: dict) -> None:
                     lost_note = f"{s.display}已过期，请重新扫码登录"
                     if raw_note and raw_note != "登录态失效":
                         lost_note += f"（{raw_note[:80]}）"
+                    # 绑定后很短时间内就失效 → 几乎一定是被风控强制吊销，
+                    # 而不是自然到期。把判断结果写进文案，用户才知道该降频。
+                    if not res.logged_in and risk_control_suspect(cfg, key, pname):
+                        age = bind_age_hours(cfg, key) or 0
+                        lost_note = (f"{s.display}登录态被风控吊销（绑定后 "
+                                     f"{age:.0f} 小时即失效，正常可用 7-30 天）。"
+                                     f"已自动降低采集频率，请重新扫码；"
+                                     f"若反复出现，建议把京东采集间隔调到 2 小时以上")
                     set_status(cfg, key, res.logged_in,
                                "" if res.logged_in else lost_note)
                     if not res.logged_in:
@@ -1553,6 +1617,10 @@ def run_once(cfg: dict) -> None:
                     log(f"{key} 异常：{type(exc).__name__}: {exc}")
                     set_status(cfg, key, False, f"{type(exc).__name__}")
                 finally:
+                    # 无论成功失败都记一次时间：失败往往也是风控信号，
+                    # 立刻重试只会加重风控，宁可等下一个间隔。
+                    if pname == "jd":
+                        JD_LAST_RUN[key] = time.time()
                     if ctx is not None:
                         try:
                             ctx._own_browser.close()
@@ -1587,16 +1655,18 @@ def main() -> int:
             return 0
         wait = max(60, int(cfg["interval_min"] * 60 - (time.time() - t0)))
         log(f"本轮结束，{wait}s 后再跑")
-        # 京东保活：把长休眠切成 60s 小段，每段穿插一次保活心跳检查
-        # （函数内部有 keep_min 节流，不会每次都开浏览器）。这样即使抓取
-        # 间隔 15 分钟，京东短效 token 也能每 5 分钟续一次，不再快速过期。
-        deadline = time.time() + wait
-        while time.time() < deadline:
-            try:
-                jd_keepalive_once(cfg)
-            except Exception as exc:
-                log(f"[jd-keepalive] 心跳异常：{exc}")
-            time.sleep(min(60, max(0, deadline - time.time())))
+        # 京东独立保活默认关闭（jd_keepalive_min=0）：采集本身就会打开业务页
+        # 触发续期，额外心跳只是增加风控暴露面。只有显式开启时才按分段检查。
+        if int(cfg.get("jd_keepalive_min", 0) or 0) > 0:
+            deadline = time.time() + wait
+            while time.time() < deadline:
+                try:
+                    jd_keepalive_once(cfg)
+                except Exception as exc:
+                    log(f"[jd-keepalive] 心跳异常：{exc}")
+                time.sleep(min(60, max(0, deadline - time.time())))
+        else:
+            time.sleep(wait)
 
 
 if __name__ == "__main__":
