@@ -920,8 +920,17 @@ class JdScraper(Scraper):
                 text = page.inner_text("body") or ""
             except Exception:
                 text = ""
-            # 匿名访问京东首页也会 200，必须看页面里有没有「请登录」
-            ok = "请登录" not in text or "我的订单" in text
+            # 未登录访问首页会 302 到 passport 登录页（body 里是「手机扫码安全登录 /
+            # 账号密码登录」，并没有「请登录」三字）。所以必须同时看 URL 和页面内容：
+            # 1) URL 落到 passport/login → 一定未登录；
+            # 2) 出现登录表单特征词 → 未登录；
+            # 3) 既没跳登录页、也没有登录表单 → 登录态有效（不依赖首页具体文案，
+            #    因为首页已登录时不一定显示「我的订单」）。
+            url = (page.url or "").lower()
+            on_login_page = any(bad in url for bad in ("passport.", "login", "signin"))
+            login_form = any(k in text for k in (
+                "手机扫码安全登录", "账号密码登录", "立即注册", "密码登录", "短信登录"))
+            ok = (not on_login_page) and (not login_form)
         except Exception:
             ok = False
         finally:

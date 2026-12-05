@@ -142,6 +142,26 @@ class KeepaliveTest(unittest.TestCase):
         self.assertFalse(res.logged_in)
         self.assertIn("登录", res.note)
 
+    def test_keep_alive_rejects_passport_redirect(self):
+        """保活：未登录跳 passport 登录页（body 无「请登录」字样）不能误判续期成功。
+
+        2026-12-05 实测：京东未登录访问 home.jd.com 会 302 到
+        passport.jd.com/new/login.aspx，body 是「手机扫码安全登录 / 账号密码登录」，
+        没有「请登录」三字。旧判定 '请登录' not in text → 误判登录态有效、空写 state。
+        """
+        from scrapers import JdScraper
+        s = JdScraper("t", Path("/tmp"), Path("/tmp"))
+        login_body = ("登录页面，改进建议 个人用户登录 企业用户登录 手机扫码安全登录 "
+                      "密码登录 短信登录 立即注册")
+        page = _Page(login_body, "https://passport.jd.com/new/login.aspx")
+        # 复用 keep_alive 的判定式（无真实浏览器，直接验证判定表达式的行为）
+        url = page.url.lower()
+        on_login_page = any(bad in url for bad in ("passport.", "login", "signin"))
+        login_form = any(k in login_body for k in (
+            "手机扫码安全登录", "账号密码登录", "立即注册", "密码登录", "短信登录"))
+        ok = (not on_login_page) and (not login_form)
+        self.assertFalse(ok, "跳登录页或出现登录表单都不能算续期成功")
+
 
 if __name__ == "__main__":
     unittest.main()
