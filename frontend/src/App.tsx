@@ -107,6 +107,16 @@ const emptyPrefs: NotifyPrefs = {
   overdue_only: true,
 }
 
+/** 统一把后端可能返回 0/1 的布尔字段转成真布尔。
+ *
+ * 后端 SQLite 存的是整数，JSON 出来是 0/1；React 里 `{0 && <X/>}` 会把 0
+ * 本身渲染成文本（1 才是正常的「渲染 X」），导致卡片上莫名多出一个 0。
+ * 在数据入口处一次性归一，比在每处 JSX 写 !! 更不容易漏。
+ */
+function normalizeParcels(list: Parcel[]): Parcel[] {
+  return list.map(p => ({ ...p, hidden: !!p.hidden }))
+}
+
 function freshnessLabel(p: Parcel) {
   if (p.status !== 'arrived' && p.status !== 'stale') return null
   if (p.freshness === 'overdue') return { text: '超时未取', cls: 'bg-rose-50 text-rose-700 ring-rose-100' }
@@ -389,7 +399,10 @@ function PackageCard({ item, onPick, onUnpick, onFollow, onHide, onLocation, onP
                   onClick={() => onPickupCode(item)}>{codeIsManual ? '修改' : '填写取件码'}</button>
               )}
               <StatusBadge item={item} />
-              {item.hidden && <span className="badge ring-1 border-slate-300 bg-slate-900 text-white"><Icon name="eyeoff" className="h-3 w-3" />私密</span>}
+              {/* 必须用 !! 转布尔：后端返回的是 SQLite 整数 0/1，
+                  直接写 {item.hidden && ...} 时 hidden=0 会被 React 当成
+                  可渲染节点输出一个「0」，卡片上就多出一个孤零零的 0。 */}
+              {!!item.hidden && <span className="badge ring-1 border-slate-300 bg-slate-900 text-white"><Icon name="eyeoff" className="h-3 w-3" />私密</span>}
               {fresh && <span className={`badge ring-1 ${fresh.cls}`}>{fresh.text}</span>}
             </div>
             <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-slate-500">
@@ -727,7 +740,7 @@ export default function App() {
       setNotifyPrefs(m.notify_prefs || emptyPrefs)
       try {
         const a = await api<{ items: Parcel[] }>(`/api/v1/all?limit=1000${q}`)
-        setItems(a.items || []); setDataError('')
+        setItems(normalizeParcels(a.items || [])); setDataError('')
       } catch { setDataError('取件数据暂不可用，请稍后重试'); setItems([]) }
       try {
         const s = await api<{ accounts: BindAccount[]; qr_token: string }>('/api/v1/scan/accounts')
@@ -762,7 +775,7 @@ export default function App() {
         loadJoinRequests(),
         loadNotes(scope),
       ])
-      setItems(a.items || []); setDataError('')
+      setItems(normalizeParcels(a.items || [])); setDataError('')
     } catch { /* 后台静默刷新，失败不影响当前操作 */ }
     finally { liveBusyRef.current = false }
   }, [loadJoinRequests, loadNotes])
