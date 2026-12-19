@@ -783,18 +783,44 @@ class PddScraper(Scraper):
     # 所以「按 cookie 名判登录」这件事在拼多多上根本靠不住。
     _page_session_note = "登录态已失效（页面无绑定手机号，拼多多已静默登出，请重新扫码）"
 
+    @staticmethod
+    def _looks_like_login_page(html: str) -> bool:
+        """页面是不是拼多多登录页（被踢出登录后落到这里）。
+
+        实测特征（2026-12-19 shichunfeng_pdd dump）：title=登录，正文只有
+        「手机登录 / 扫码登录 / 发送验证码 / 同意服务协议与隐私政策」，
+        没有 window.rawData。单独出现某个词可能误伤正常页，所以要求
+        title 或「扫码登录+发送验证码+手机登录」这组组合同时出现。
+        """
+        if not html:
+            return False
+        if "<title>登录</title>" in html:
+            return True
+        return all(k in html for k in ("手机登录", "扫码登录", "发送验证码"))
+
     def _page_session_ok(self, html: str, packages: list[dict]) -> bool:
         # 有件就一定是登录态，不做多余判断（防止平台改字段后误报失效）
         if packages:
             return True
         from parsers.pdd import extract_raw_data
         raw = extract_raw_data(html) if html else None
-        store = (raw or {}).get("store") or {}
-        phones = store.get("phoneList")
-        # 只有「明确拿到 phoneList 且为空」才判失效；
-        # 拿不到 rawData / 字段缺失时保持原判（宁可漏报，不要天天误报失效去扫一次码）
-        if isinstance(phones, list) and not phones:
+        if raw is not None:
+            store = raw.get("store") or {}
+            phones = store.get("phoneList")
+            # 只有「明确拿到 phoneList 且为空」才判失效；
+            # 字段缺失时保持原判（宁可漏报，不要天天误报失效去扫一次码）
+            if isinstance(phones, list) and not phones:
+                self._page_session_note = (
+                    "登录态已失效（页面无绑定手机号，拼多多已静默登出，请重新扫码）")
+                return False
+            return True
+        # 没有 rawData：除了「静默登出的匿名壳」，还可能是被踢回了登录页。
+        # 旧逻辑在 rawData/phoneList 取不到时直接放行 → 登录页被当成已登录，
+        # 每轮报「已登录但未解析到包裹」还反复发恢复通知（2026-12-19 实测）。
+        if self._looks_like_login_page(html):
+            self._page_session_note = "页面已跳转到拼多多登录页，请重新扫码登录"
             return False
+        # 拿不到 rawData 也不像登录页：保持原判（宁可漏报，不要误报）
         return True
 
     def login_confirmed(self, ctx: BrowserContext) -> bool:

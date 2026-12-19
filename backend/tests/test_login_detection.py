@@ -117,6 +117,53 @@ class LoginDetectionTest(unittest.TestCase):
             _FakePage("https://i.taobao.com/my_itaobao")))
 
 
+class PddSessionPageTest(unittest.TestCase):
+    """拼多多页面级会话判定：登录页/匿名壳不能再被当已登录（2026-12-19）。"""
+
+    LOGIN_HTML = (
+        "<!DOCTYPE html><html><head><title>登录</title></head><body>"
+        "手机登录\n扫码登录\n发送验证码\n登录\n同意服务协议与隐私政策"
+        "</body></html>"
+    )
+    RAW_OK = ("<html><title>我的快递</title><body>"
+              '<script>window.rawData = {"store":{"phoneList":'
+              '[{"mock_mobile":"188****1072"}]}};\n</script></body></html>')
+    RAW_EMPTY = ("<html><title>我的快递</title><body>"
+                 '<script>window.rawData = {"store":{"phoneList":[]}};\n</script>'
+                 "</body></html>")
+    SHELL = "<html><title>我的快递</title><body>暂无全部的包裹</body></html>"
+
+    def _scraper(self):
+        from scrapers import PddScraper
+        return PddScraper("tester", Path("/tmp"), Path("/tmp"))
+
+    def test_login_page_is_not_logged_in(self):
+        s = self._scraper()
+        self.assertFalse(s._page_session_ok(self.LOGIN_HTML, []))
+        self.assertIn("登录页", s._page_session_note)
+
+    def test_login_page_without_title_markers_still_detected(self):
+        s = self._scraper()
+        html = "<div>手机登录 扫码登录 发送验证码</div>"
+        self.assertFalse(s._page_session_ok(html, []))
+
+    def test_rawdata_with_phone_still_logged_in(self):
+        s = self._scraper()
+        self.assertTrue(s._page_session_ok(self.RAW_OK, []))
+
+    def test_rawdata_with_empty_phone_is_logged_out(self):
+        s = self._scraper()
+        self.assertFalse(s._page_session_ok(self.RAW_EMPTY, []))
+
+    def test_shell_without_markers_keeps_legacy_lenient(self):
+        s = self._scraper()
+        self.assertTrue(s._page_session_ok(self.SHELL, []))
+
+    def test_packages_present_always_logged_in(self):
+        s = self._scraper()
+        self.assertTrue(s._page_session_ok("", [{"pickup_code": "1-2-3"}]))
+
+
 class _FakeJdPage:
     def __init__(self, text: str, url: str = "https://trade.m.jd.com/order/orderlist_jdm.shtml"):
         self.text = text
