@@ -142,6 +142,78 @@ class KeepaliveTest(unittest.TestCase):
         self.assertFalse(res.logged_in)
         self.assertIn("登录", res.note)
 
+    def test_aq_verify_url_is_detected_and_blocks_confirm(self):
+        """aq.jd.com 安全验证页要识别出来并暂停真校验。"""
+        from scrapers import JdScraper
+        s = JdScraper("t", Path("/tmp"), Path("/tmp"))
+        aq = _Page("安全验证 请完成语音验证码",
+                   "https://aq.jd.com/certified/index?o=LOGIN&s=pc_main")
+        self.assertTrue(JdScraper._is_aq_verify_url(aq.url))
+        self.assertIn("安全验证", s.login_confirm_blocked(aq))
+        home = _Page("我的订单", "https://www.jd.com/")
+        self.assertEqual(s.login_confirm_blocked(home), "")
+
+    def test_scrape_aq_verify_page_is_not_logged_in(self):
+        """订单页被拦到 aq 验证页：不能当登录态有效（旧逻辑会判 True）。"""
+        import tempfile
+        from scrapers import JdScraper
+        with tempfile.TemporaryDirectory() as td:
+            s = JdScraper("t", Path(td), Path(td))
+            ctx = _PageCtx(
+                [{"name": "3AB9D23F7A4B3C9B"}, {"name": "__jda"}],
+                _Page("安全验证", "https://aq.jd.com/certified/index?o=LOGIN"),
+            )
+            res = s.scrape(ctx)
+            self.assertFalse(res.logged_in)
+            self.assertIn("安全验证", res.note)
+
+    def test_wait_login_skips_confirm_on_aq_page(self):
+        """停在 aq 安全验证页时不要反复跑订单页真校验（必失败且加风控）。"""
+        import scrapers
+        from unittest.mock import patch
+        from scrapers import JdScraper
+
+        class Stub(JdScraper):
+            def __init__(self):
+                super().__init__("t", Path("/tmp"), Path("/tmp"))
+                self.confirm_calls = 0
+
+            def _refresh_qr_if_needed(self, page):
+                pass
+
+            def _shot(self, page, timeout=12.0):
+                return b"png"
+
+            def is_logged_in(self, ctx):
+                return True
+
+            def login_redirect_ok(self, page):
+                return False
+
+            def _cookie_fingerprint(self, ctx):
+                return {"same": "1"}
+
+            def login_confirmed(self, ctx):
+                self.confirm_calls += 1
+                return False
+
+        s = Stub()
+        clock = [0.0]
+
+        class _Ctx:
+            def cookies(self):
+                return []
+
+        page = _Page("安全验证", "https://aq.jd.com/certified/index?o=LOGIN")
+        with patch.object(scrapers.time, "time", lambda: clock[0]), \
+                patch.object(scrapers.time, "sleep",
+                             lambda sec: clock.__setitem__(0, clock[0] + sec)), \
+                patch.object(scrapers, "atomic_write", lambda *a, **k: None):
+            ok = s.wait_login(_Ctx(), page, Path("/tmp/q.png"),
+                              timeout=95, interval=15)
+        self.assertFalse(ok)
+        self.assertEqual(s.confirm_calls, 0, "安全验证页期间不应跑真校验")
+
     def test_keep_alive_rejects_passport_redirect(self):
         """保活：未登录跳 passport 登录页（body 无「请登录」字样）不能误判续期成功。
 

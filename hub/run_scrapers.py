@@ -773,9 +773,9 @@ def import_cookie_state(cfg: dict, account: str, platform: str,
             log(f"{key} Cookie 校验失败：{type(exc).__name__}: {exc}")
 
     # 刚绑定的账号必须尽快跑一次真实抓取验证，不能被京东降频逻辑挡住：
-    # 清掉上次抓取时间戳，让下一轮立即抓取（否则用户要等 2 小时才知道能不能用）。
+    # 清掉上次抓取时间戳（内存+磁盘），让下一轮立即抓取，否则用户要等 2 小时。
     if platform == "jd":
-        JD_LAST_RUN.pop(key, None)
+        jd_last_run_clear(cfg, key)
 
     # 导入成功等价于恢复登录：清掉后端「当日已提醒」标记，下次过期还能再提醒。
     report_login_expired(cfg, account, platform,
@@ -1466,7 +1466,54 @@ def ask_login(cfg: dict, key: str, account_label: str, platform_display: str,
 # cookie 写回 state。节流阈值防止和正常抓取轮次重复开浏览器。
 KEEPALIVE_LAST: dict[str, float] = {}
 # 京东上次实际抓取时间（每账号），用于 jd_interval_min 独立降频。
+# 仅存内存会在容器重启后丢失，导致重启后立刻又抓一次；同步落盘 state/jd_last_run.json。
 JD_LAST_RUN: dict[str, float] = {}
+
+
+def _jd_last_run_file(cfg: dict) -> Path:
+    return Path(cfg.get("state_dir") or (HERE / "state")) / "jd_last_run.json"
+
+
+def _jd_last_run_read(cfg: dict) -> dict:
+    f = _jd_last_run_file(cfg)
+    try:
+        raw = json.loads(f.read_text(encoding="utf-8")) if f.exists() else {}
+        return ({k: float(v) for k, v in raw.items()} if isinstance(raw, dict) else {})
+    except Exception:
+        return {}
+
+
+def _jd_last_run_write(cfg: dict, data: dict) -> None:
+    try:
+        f = _jd_last_run_file(cfg)
+        f.parent.mkdir(parents=True, exist_ok=True)
+        atomic_write(f, json.dumps(data, ensure_ascii=False, indent=1).encode("utf-8"))
+    except Exception:
+        pass
+
+
+def jd_last_run_get(cfg: dict, key: str) -> float:
+    """读取该键上次京东抓取时间戳（秒）。以磁盘为准，重启不丢。"""
+    val = float(_jd_last_run_read(cfg).get(key, 0.0) or 0.0)
+    if val:
+        JD_LAST_RUN[key] = val
+    return val
+
+
+def jd_last_run_set(cfg: dict, key: str, ts: float | None = None) -> None:
+    ts = time.time() if ts is None else float(ts)
+    JD_LAST_RUN[key] = ts
+    data = _jd_last_run_read(cfg)
+    data[key] = ts
+    _jd_last_run_write(cfg, data)
+
+
+def jd_last_run_clear(cfg: dict, key: str) -> None:
+    JD_LAST_RUN.pop(key, None)
+    data = _jd_last_run_read(cfg)
+    if key in data:
+        data.pop(key, None)
+        _jd_last_run_write(cfg, data)
 
 
 def jd_keepalive_once(cfg: dict) -> None:
@@ -1543,19 +1590,23 @@ def run_once(cfg: dict) -> None:
                     continue
                 s = cls(aid, state_dir, dump_dir)
                 key = f"{aid}_{pname}"
+                # 先判未绑定再走京东降频：否则降频的「距上次不足」日志会把
+                # 「未绑定」吞掉，日志看起来时而在降频、时而在未绑定（2026-12-19 排查）。
+                if not s.state_file.exists() and not wait_on_login:
+                    log(f"{key} 未绑定，跳过（Web 端「账号绑定」扫码后自动纳入）")
+                    continue
                 if pname == "jd" and jd_gap > 0:
-                    last = JD_LAST_RUN.get(key, 0)
-                    effective = jd_gap * (1 + random.uniform(-jitter, jitter))
-                    if last and time.time() - last < effective:
-                        log(f"{key} 距上次京东抓取不足 "
-                            f"{int(effective // 60)}min，本轮跳过（降频防风控）")
-                        continue
+                    last = jd_last_run_get(cfg, key)
+                    if last:
+                        elapsed = time.time() - last
+                        effective = jd_gap * (1 + random.uniform(-jitter, jitter))
+                        if elapsed < effective:
+                            log(f"{key} 距上次京东抓取 {int(elapsed // 60)}min"
+                                f"（需 ≥{int(effective // 60)}min），"
+                                f"本轮跳过（降频防风控）")
+                            continue
                 ctx = None
                 try:
-                    ever_bound = s.state_file.exists()
-                    if not ever_bound and not wait_on_login:
-                        log(f"{key} 未绑定，跳过（Web 端「账号绑定」扫码后自动纳入）")
-                        continue
                     ctx = s.open_context(pw)
                     res = s.scrape(ctx)
                     # res.note：平台自己给的失效原因（v1.3.3，拼多多会写
@@ -1630,10 +1681,10 @@ def run_once(cfg: dict) -> None:
                     log(f"{key} 异常：{type(exc).__name__}: {exc}")
                     set_status(cfg, key, False, f"{type(exc).__name__}")
                 finally:
-                    # 无论成功失败都记一次时间：失败往往也是风控信号，
-                    # 立刻重试只会加重风控，宁可等下一个间隔。
+                    # 只对实际进入抓取的账号记录时间：未绑定/被降频跳过的不能写，
+                    # 否则会把「未绑定」账号反复续期成永远在降频（2026-12-19 修复）。
                     if pname == "jd":
-                        JD_LAST_RUN[key] = time.time()
+                        jd_last_run_set(cfg, key)
                     if ctx is not None:
                         try:
                             ctx._own_browser.close()

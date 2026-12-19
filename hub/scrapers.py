@@ -384,6 +384,15 @@ class Scraper:
     def _page_session_ok(self, html: str, packages: list[dict]) -> bool:
         return True
 
+    def login_confirm_blocked(self, page) -> str:
+        """页面正处于「需人工完成的验证流程」时，返回原因，暂停真校验。
+
+        默认不拦截。京东扫码后可能被拉到 aq.jd.com 安全验证页：在用户完成
+        语音/滑块验证前反复开订单页做真校验既必失败、又像高频自动化访问，
+        只会加重风控。所以期间只保持页面与协助画面，等验证完成后再校验。
+        """
+        return ""
+
     def _is_authoritative(self, html: str, packages: list[dict]) -> bool:
         """判断本次快照是否可信（可用于判定「某件已不在列表里」）。"""
         return False
@@ -624,6 +633,7 @@ class Scraper:
         last_confirm = 0.0
         confirm_every = max(30.0, float(interval) * 2)
         last_heavy = 0.0
+        last_block_note = ""
         while time.time() < deadline:
             if assist_tick:
                 # 人工协助：1s 一轮把容器浏览器画面/交互转发给前端（前端 1.2s 拉取）。
@@ -653,6 +663,26 @@ class Scraper:
                     on_tick(ctx, page)
                 except Exception:
                     pass
+            # 安全验证页（如京东 aq.jd.com/certified）：暂停真校验，保持页面等
+            # 用户在人工协助里完成验证；否则每 30 秒开一次订单页必失败还加风控。
+            blocked = ""
+            try:
+                blocked = self.login_confirm_blocked(page) or ""
+            except Exception:
+                blocked = ""
+            if blocked:
+                if blocked != last_block_note:
+                    _diag = getattr(self, "_log_diag", None)
+                    if _diag:
+                        _diag(f"{self.account}_{self.platform} {blocked}，"
+                              f"暂停真校验，等待完成验证")
+                last_block_note = blocked
+                continue
+            if last_block_note:
+                _diag = getattr(self, "_log_diag", None)
+                if _diag:
+                    _diag(f"{self.account}_{self.platform} 已离开安全验证页，恢复真校验")
+                last_block_note = ""
             # cookie 判定 或「页面已跳到登录后业务页」只用来触发真校验，
             # 绝不能直接当成功信号。
             # 2026-12-04 用户实测：京东从 home.jd.com 入口出码时，未扫码就停在
@@ -905,6 +935,25 @@ class JdScraper(Scraper):
     VOLATILE_COOKIES = ("sdtoken", "mba_sid", "__jdb", "lstoken", "wxa_level")
 
     @staticmethod
+    def _is_aq_verify_url(url: str) -> bool:
+        """是不是京东安全验证页（aq.jd.com/certified 等）。
+
+        2026-12-19 实测扫码登录后被跳到这里：headless 容器无法自己完成语音/
+        滑块验证；这里必须识别出来，既不能当已登录，也不该反复真校验。
+        """
+        u = (url or "").lower()
+        return "aq.jd.com" in u
+
+    def login_confirm_blocked(self, page) -> str:
+        try:
+            url = page.url or ""
+        except Exception:
+            return ""
+        if self._is_aq_verify_url(url):
+            return "页面进入京东安全验证（aq.jd.com/certified），需人工完成验证"
+        return ""
+
+    @staticmethod
     def volatile_token_ttl(ctx: BrowserContext) -> tuple[int, str]:
         """返回最短命的短效 token（剩余秒数, 名字）；无 session 到期 cookie 时返回大数。
 
@@ -961,7 +1010,8 @@ class JdScraper(Scraper):
             # 3) 既没跳登录页、也没有登录表单 → 登录态有效（不依赖首页具体文案，
             #    因为首页已登录时不一定显示「我的订单」）。
             url = (page.url or "").lower()
-            on_login_page = any(bad in url for bad in ("passport.", "login", "signin"))
+            on_login_page = (any(bad in url for bad in ("passport.", "login", "signin"))
+                             or self._is_aq_verify_url(url))
             login_form = any(k in text for k in (
                 "手机扫码安全登录", "账号密码登录", "立即注册", "密码登录", "短信登录"))
             ok = (not on_login_page) and (not login_form)
@@ -993,7 +1043,11 @@ class JdScraper(Scraper):
             page.goto("https://trade.m.jd.com/order/orderlist_jdm.shtml",
                       wait_until="domcontentloaded", timeout=60_000)
             page.wait_for_timeout(3_000)
-            url = (page.url or "").lower()
+            if self._is_aq_verify_url(page.url or ""):
+                return False
+            from urllib.parse import urlsplit
+            _sp = urlsplit(page.url or "")
+            url = ((_sp.netloc or "") + (_sp.path or "")).lower()
             if any(bad in url for bad in ("passport.", "login", "signin")):
                 return False
             try:
@@ -1046,10 +1100,18 @@ class JdScraper(Scraper):
 
         # 页面级登录判定：cookie 名不可靠，页面内容才是事实。
         try:
-            url = (page.url or "").lower()
+            from urllib.parse import urlsplit
+            _sp = urlsplit(page.url or "")
+            # 只看域名+路径，不看 query：aq 页 URL 里带 o=LOGIN，按整串查 login
+            # 会把「安全验证」误报成普通登录页（2026-12-19 单测踩到）。
+            url = ((_sp.netloc or "") + (_sp.path or "")).lower()
             body = page.inner_text("body") if page else ""
         except Exception:
             url, body = "", ""
+        if self._is_aq_verify_url(page.url or ""):
+            self.dump(page, body)
+            return ScrapeResult(self.platform, False, [], "", page.url,
+                                note="被京东安全验证页拦截（aq.jd.com），请重新扫码验证或更新 Cookie")
         if any(bad in url for bad in ("passport.", "login", "signin")):
             self.dump(page, body)
             return ScrapeResult(self.platform, False, [], "", page.url,

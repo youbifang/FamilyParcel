@@ -96,6 +96,27 @@ class JdThrottleTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as td:
             self.assertIsNone(run_scrapers.bind_age_hours({"state_dir": td}, "nope_jd"))
 
+    def test_jd_last_run_persists_to_disk_across_calls(self):
+        """京东降频时间戳必须落盘：容器重启后不能忘掉而上来就抓。"""
+        import run_scrapers
+        with tempfile.TemporaryDirectory() as td:
+            cfg = {"state_dir": td}
+            run_scrapers.jd_last_run_set(cfg, "u_jd", 1700000000.0)
+            self.assertTrue((Path(td) / "jd_last_run.json").exists())
+            # 清掉内存缓存，模拟进程重启后重新读盘
+            run_scrapers.JD_LAST_RUN.clear()
+            self.assertEqual(run_scrapers.jd_last_run_get(cfg, "u_jd"), 1700000000.0)
+
+    def test_jd_last_run_clear_removes_disk_entry(self):
+        """Cookie 导入后清掉降频时间戳（磁盘），下一轮立即抓取验证。"""
+        import run_scrapers
+        with tempfile.TemporaryDirectory() as td:
+            cfg = {"state_dir": td}
+            run_scrapers.jd_last_run_set(cfg, "u_jd", 1700000000.0)
+            run_scrapers.jd_last_run_clear(cfg, "u_jd")
+            self.assertEqual(run_scrapers.jd_last_run_get(cfg, "u_jd"), 0.0)
+            self.assertNotIn("u_jd", run_scrapers._jd_last_run_read(cfg))
+
     def test_risk_control_suspect_short_lived(self):
         """绑定 19 小时内失效 → 判定疑似风控吊销。"""
         import run_scrapers
